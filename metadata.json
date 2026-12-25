@@ -1,0 +1,6 @@
+{
+  "name": "Mokka Kokpit",
+  "description": "2024 Opel Mokka için çevrimdışı çalışan, Bluetooth ve Android Auto uyumlu kişisel araç kokpiti.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

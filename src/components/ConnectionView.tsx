@@ -1,0 +1,346 @@
+import {Bluetooth, Check, Copy, Download, Smartphone, Upload} from 'lucide-react';
+import React, {useRef, useState} from 'react';
+import {ANDROID_AUTO_STARTER_SNIPPET} from '../data/defaults';
+import {MokkaBackupPayload} from '../types';
+import {PWAInstallButton} from './PWAInstallButton';
+
+interface ConnectionViewProps {
+  backupPayload: MokkaBackupPayload;
+  onImportBackup: (payload: MokkaBackupPayload) => void;
+}
+
+interface BluetoothNavigatorLike {
+  bluetooth?: {
+    requestDevice: (options: {
+      acceptAllDevices?: boolean;
+      optionalServices?: string[];
+    }) => Promise<{name?: string; id: string}>;
+  };
+}
+
+export const ConnectionView: React.FC<ConnectionViewProps> = ({
+  backupPayload,
+  onImportBackup,
+}) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [btSupported] = useState(
+    () => typeof navigator !== 'undefined' && 'bluetooth' in navigator,
+  );
+  const [btDeviceName, setBtDeviceName] = useState<string | null>(null);
+  const [btError, setBtError] = useState<string | null>(null);
+  const [btLoading, setBtLoading] = useState(false);
+
+  const [copied, setCopied] = useState(false);
+  const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [zipDownloading, setZipDownloading] = useState(false);
+  const [zipStatus, setZipStatus] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
+
+  const handleDownloadZip = async () => {
+    setZipStatus(null);
+    setZipDownloading(true);
+    try {
+      // Bypass any stale service worker navigation fallback
+      const res = await fetch(`/mokka-android-auto-project.zip?v=${Date.now()}`, {
+        cache: 'no-store',
+        headers: {Accept: 'application/zip, application/octet-stream'},
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const buffer = await res.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      // Verify real ZIP magic bytes ('P' = 0x50, 'K' = 0x4B)
+      if (bytes.length < 1000 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+        throw new Error('INVALID_ZIP');
+      }
+      const blob = new Blob([buffer], {type: 'application/zip'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'MokkaKokpit-AndroidAuto.zip';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+      const mb = (buffer.byteLength / (1024 * 1024)).toFixed(1);
+      setZipStatus({type: 'ok', text: `Doğrulandı ve indirildi (${mb} MB). Klasöre çıkartıp MokkaKokpit klasörünü Android Studio ile açın.`});
+    } catch {
+      setZipStatus({
+        type: 'err',
+        text: 'ZIP dosyası alınamadı. Sayfayı yenileyip (Ctrl+Shift+R) tekrar deneyin.',
+      });
+    } finally {
+      setZipDownloading(false);
+    }
+  };
+
+  const handleScanBluetooth = async () => {
+    setBtError(null);
+    if (!btSupported) {
+      setBtError('Bu tarayıcı Web Bluetooth API desteklemiyor. Android Chrome veya masaüstü Chrome kullanın.');
+      return;
+    }
+    try {
+      setBtLoading(true);
+      const nav = navigator as unknown as BluetoothNavigatorLike;
+      const device = await nav.bluetooth!.requestDevice({
+        acceptAllDevices: true,
+        // Common BLE ELM327 / OBD-II & generic serial service UUIDs
+        optionalServices: [
+          '0000fff0-0000-1000-8000-00805f9b34fb',
+          '0000ffe0-0000-1000-8000-00805f9b34fb',
+          '0000180f-0000-1000-8000-00805f9b34fb',
+        ],
+      });
+      setBtDeviceName(device.name || `Cihaz (${device.id.slice(0, 8)})`);
+    } catch (err) {
+      if (err instanceof Error && err.name === 'NotFoundError') {
+        setBtError('Bluetooth cihaz seçimi iptal edildi.');
+      } else {
+        setBtError('Bluetooth taraması başlatılamadı. Cihazda Bluetooth ve konum izinlerinin açık olduğundan emin olun.');
+      }
+    } finally {
+      setBtLoading(false);
+    }
+  };
+
+  const handleCopySnippet = async () => {
+    try {
+      await navigator.clipboard.writeText(ANDROID_AUTO_STARTER_SNIPPET);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const handleExport = () => {
+    const json = JSON.stringify(backupPayload, null, 2);
+    const blob = new Blob([json], {type: 'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mokka-kokpit-yedek-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setBackupMsg('Yedek dosyası indirildi.');
+    window.setTimeout(() => setBackupMsg(null), 3000);
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as MokkaBackupPayload;
+      if (!parsed.profile || !Array.isArray(parsed.maintenance) || !Array.isArray(parsed.fuelLogs)) {
+        setBackupMsg('Geçersiz yedek dosyası formatı.');
+        return;
+      }
+      onImportBackup(parsed);
+      setBackupMsg('Araç verileri başarıyla geri yüklendi.');
+    } catch {
+      setBackupMsg('Yedek dosyası okunamadı.');
+    } finally {
+      e.target.value = '';
+      window.setTimeout(() => setBackupMsg(null), 3500);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#F1F3F5]">
+          Bağlantı, Bluetooth ve Android Auto
+        </h1>
+        <p className="mt-1 text-sm text-[#9AA4B2]">
+          2024 Opel Mokka Pure Panel ekranınız ve telefonunuz için kurulum, çevrimdışı kullanım ve Bluetooth ayarları.
+        </p>
+      </div>
+
+      {/* PWA Install + Web Bluetooth */}
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-2 items-stretch">
+        <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
+          <div>
+            <div className="flex items-center gap-2.5 text-[#F5C400]">
+              <Smartphone className="h-5 w-5" aria-hidden="true" />
+              <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">
+                Telefona Uygulama Olarak Kur (PWA)
+              </h2>
+            </div>
+            <p className="mt-3 text-sm leading-relaxed text-[#CBD2DC]">
+              Bu kokpiti ana ekranınıza kurduğunuzda tarayıcı çubuğu gizlenir, tam ekran yatay/dikey sürüş modunda açılır ve otopark/tünel gibi internet olmayan yerlerde çalışmaya devam eder.
+            </p>
+          </div>
+          <div className="mt-6">
+            <PWAInstallButton variant="panel" />
+          </div>
+        </div>
+
+        <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
+          <div>
+            <div className="flex items-center gap-2.5 text-[#F5C400]">
+              <Bluetooth className="h-5 w-5" aria-hidden="true" />
+              <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">
+                Bluetooth / OBD-II Cihaz Tarayıcı
+              </h2>
+            </div>
+            <p className="mt-3 text-sm leading-relaxed text-[#CBD2DC]">
+              Standart ses Bluetooth bağlantısı telefon ayarlarından yapılır. Aracınızın motor/hata verilerine doğrudan erişmek için uyumlu bir BLE (Bluetooth Low Energy) ELM327 OBD-II adaptörü tarayabilirsiniz.
+            </p>
+            <p className="mt-2 text-xs text-[#9AA4B2]">
+              Tarayıcı desteği: <span className={btSupported ? 'text-[#22C55E]' : 'text-[#F59E0B]'}>{btSupported ? 'Web Bluetooth destekleniyor' : 'Desteklenmiyor (Android Chrome gerekir)'}</span>
+            </p>
+            {btDeviceName && (
+              <p className="mt-3 rounded-xl border border-[#22C55E]/30 bg-[#22C55E]/10 px-4 py-2.5 text-xs text-[#86EFAC]">
+                Seçilen cihaz: <strong>{btDeviceName}</strong> (CAN verisi okumak için adaptör protokol yapılandırması gerekir).
+              </p>
+            )}
+            {btError && (
+              <p className="mt-3 rounded-xl border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-4 py-2.5 text-xs text-[#FCD34D]">
+                {btError}
+              </p>
+            )}
+          </div>
+          <div className="mt-6">
+            <button
+              type="button"
+              onClick={() => void handleScanBluetooth()}
+              disabled={btLoading}
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.05] px-5 py-3 text-sm font-medium text-white hover:bg-white/[0.1] disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <Bluetooth className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{btLoading ? 'Taranıyor...' : 'Bluetooth Cihaz Ara'}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Honest Android Auto Technical Guide */}
+      <section className="rounded-2xl border border-white/[0.08] bg-[#13171D] p-6 space-y-6">
+        <div>
+          <h2 className="font-display text-xl font-semibold text-[#F1F3F5]">
+            2024 Opel Mokka Ekranında Nasıl Kullanılır?
+          </h2>
+          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[#CBD2DC]">
+            Google, sürüş güvenliği nedeniyle tarayıcı/web uygulamalarının doğrudan Android Auto uygulama çekmecesine eklenmesine izin vermez. Özel uygulamanızı Mokka ile birlikte kullanmanın 3 gerçek ve güvenilir yolu vardır:
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-3 border-t border-white/[0.06] pt-6">
+          <div className="space-y-2">
+            <p className="font-mono text-xs text-[#F5C400]">01</p>
+            <h3 className="font-display text-base font-semibold text-[#F1F3F5]">
+              Hemen Kullan: Kokpit + Bluetooth Ses
+            </h3>
+            <p className="text-sm leading-relaxed text-[#9AA4B2]">
+              Telefonunuzu Mokka&apos;nın konsol tutucusuna yerleştirip bu uygulamayı ana ekrandan tam ekran açın. Müzik ve çağrı sesi Bluetooth veya USB-C kablosu üzerinden Mokka hoparlörlerinden akar.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <p className="font-mono text-xs text-[#F5C400]">02</p>
+            <h3 className="font-display text-base font-semibold text-[#F1F3F5]">
+              2024 Mokka Kablolu / Kablosuz Eşleştirme
+            </h3>
+            <p className="text-sm leading-relaxed text-[#9AA4B2]">
+              Mokka Pure Panel&apos;de <strong>Ayarlar → Telefon / Bluetooth → Cihaz Ekle</strong> adımını izleyin veya orta konsoldaki <strong>USB-C portuna</strong> veri kablosu ile bağlayın (ilk kurulumda araç el freni çekili olmalıdır).
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <p className="font-mono text-xs text-[#F5C400]">03</p>
+            <h3 className="font-display text-base font-semibold text-[#F1F3F5]">
+              Native Android Auto Uygulaması Yapma
+            </h3>
+            <p className="text-sm leading-relaxed text-[#9AA4B2]">
+              Doğrudan Mokka&apos;nın kendi ekranında bir kutucuk olarak görmek isterseniz Android Studio ve <strong>Android for Cars App Library</strong> ile Kotlin uygulaması yazıp Geliştirici Modu&apos;nda (*Bilinmeyen Kaynaklar*) test edebilirsiniz.
+            </p>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[#F5C400]/30 bg-[#181D25] p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <h3 className="font-display text-base font-semibold text-[#F1F3F5]">
+                Android Auto APK Projesini İndir (.zip)
+              </h3>
+              <p className="text-xs leading-relaxed text-[#9AA4B2] max-w-2xl">
+                Çevrimdışı Mokka Kokpit arayüzü, Android Auto ekranı (<code className="text-[#CBD2DC]">CarAppService</code>) ve otomatik APK derleme iş akışı (<code className="text-[#CBD2DC]">GitHub Actions</code>) tek pakettedir. İndirdikten sonra <strong>ZIP&apos;i klasöre çıkartın</strong> ve Android Studio ile <strong>MokkaKokpit</strong> klasörünü açın.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleDownloadZip()}
+              disabled={zipDownloading}
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#F5C400] px-5 py-3 text-sm font-semibold text-[#0B0D10] hover:bg-[#FFD329] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{zipDownloading ? 'Doğrulanıyor...' : 'APK Projesini İndir'}</span>
+            </button>
+          </div>
+          {zipStatus && (
+            <p className={`text-xs font-medium ${zipStatus.type === 'ok' ? 'text-[#22C55E]' : 'text-[#F87171]'}`}>
+              {zipStatus.text}
+            </p>
+          )}
+        </div>
+
+        <div className="rounded-xl border border-white/[0.08] bg-[#0B0D10] overflow-hidden">
+          <div className="flex items-center justify-between gap-4 border-b border-white/[0.06] px-4 py-2.5">
+            <span className="font-mono text-xs text-[#9AA4B2]">AndroidManifest.xml (Başlangıç Şablonu)</span>
+            <button
+              type="button"
+              onClick={() => void handleCopySnippet()}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium text-[#CBD2DC] hover:bg-white/[0.08] hover:text-white cursor-pointer"
+            >
+              {copied ? <Check className="h-3.5 w-3.5 text-[#22C55E]" /> : <Copy className="h-3.5 w-3.5" />}
+              <span>{copied ? 'Kopyalandı' : 'Kopyala'}</span>
+            </button>
+          </div>
+          <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-[#CBD2DC]">
+            <code>{ANDROID_AUTO_STARTER_SNIPPET}</code>
+          </pre>
+        </div>
+      </section>
+
+      {/* Backup & Restore */}
+      <section className="rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">Veri Yedekleme (JSON)</h2>
+            <p className="mt-1 text-sm text-[#9AA4B2]">
+              Tüm kayıtlarınız yalnızca bu cihazda saklanır. Telefon değiştirirken dışa aktarıp geri yükleyebilirsiniz.
+            </p>
+            {backupMsg && <p className="mt-2 text-xs font-medium text-[#F5C400]">{backupMsg}</p>}
+          </div>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={handleExport}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-white/[0.08] px-4 py-2 text-sm font-medium text-white hover:bg-white/[0.14] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              <span>Yedeği İndir</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/15 px-4 py-2 text-sm font-medium text-[#CBD2DC] hover:bg-white/[0.05] hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Upload className="h-4 w-4" aria-hidden="true" />
+              <span>Yedek Yükle</span>
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json"
+              onChange={(e) => void handleImportFile(e)}
+              className="hidden"
+            />
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+};

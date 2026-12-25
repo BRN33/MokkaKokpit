@@ -1,0 +1,561 @@
+import {
+  ArrowRight,
+  Car,
+  LocateFixed,
+  MapPin,
+  Music2,
+  Navigation,
+  Phone,
+  Play,
+  RotateCcw,
+  Square,
+  Sun,
+  Trash2,
+} from 'lucide-react';
+import React, {useEffect, useMemo, useState} from 'react';
+import {MOKKA_IMAGES} from '../data/defaults';
+import {GpsSnapshot, headingToTurkish} from '../hooks/useGpsTelemetry';
+import {FuelLog, MaintenanceItem, ParkedSpot, TabId, VehicleProfile} from '../types';
+import {SpeedArcGauge} from './SpeedArcGauge';
+
+interface CockpitViewProps {
+  profile: VehicleProfile;
+  parkedSpot: ParkedSpot | null;
+  fuelLogs: FuelLog[];
+  maintenance: MaintenanceItem[];
+  gps: GpsSnapshot & {
+    startLive: () => void;
+    startDemo: () => void;
+    stopAll: () => void;
+    resetTrip: () => void;
+  };
+  wakeLock: {
+    supported: boolean;
+    active: boolean;
+    error: string | null;
+    toggle: () => Promise<void>;
+  };
+  onSaveParkedSpot: (note: string) => void;
+  onClearParkedSpot: () => void;
+  onNavigate: (tab: TabId) => void;
+}
+
+function formatDuration(totalSeconds: number) {
+  const h = Math.floor(totalSeconds / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  const s = totalSeconds % 60;
+  if (h > 0) {
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function computeAvgConsumption(logs: FuelLog[]) {
+  if (logs.length < 2) return null;
+  const sorted = [...logs].sort((a, b) => a.odometerKm - b.odometerKm);
+  const dist = sorted[sorted.length - 1].odometerKm - sorted[0].odometerKm;
+  if (dist <= 0) return null;
+  const consumed = sorted.slice(1).reduce((sum, item) => sum + item.amount, 0);
+  return (consumed / dist) * 100;
+}
+
+export const CockpitView: React.FC<CockpitViewProps> = ({
+  profile,
+  parkedSpot,
+  fuelLogs,
+  maintenance,
+  gps,
+  wakeLock,
+  onSaveParkedSpot,
+  onClearParkedSpot,
+  onNavigate,
+}) => {
+  const [clock, setClock] = useState(() => new Date());
+  const [parkNote, setParkNote] = useState('');
+  const [showParkForm, setShowParkForm] = useState(false);
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [panelImgFailed, setPanelImgFailed] = useState(false);
+
+  useEffect(() => {
+    const t = window.setInterval(() => setClock(new Date()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  const avgConsumption = useMemo(() => computeAvgConsumption(fuelLogs), [fuelLogs]);
+  const unitLabel = profile.powertrain === 'elektrik' ? 'kWh/100 km' : 'L/100 km';
+
+  const nextMaintenance = useMemo(() => {
+    const active = maintenance.filter((m) => !m.completed);
+    if (active.length === 0) return null;
+    const withKm = active
+      .filter((m) => m.intervalKm && typeof m.lastDoneKm === 'number')
+      .map((m) => ({
+        item: m,
+        remainingKm: (m.lastDoneKm ?? 0) + (m.intervalKm ?? 0) - profile.odometerKm,
+      }))
+      .sort((a, b) => a.remainingKm - b.remainingKm);
+    if (withKm.length > 0) return {title: withKm[0].item.title, meta: `${withKm[0].remainingKm.toLocaleString('tr-TR')} km kaldı`, overdue: withKm[0].remainingKm < 0};
+    const withDate = active
+      .filter((m) => m.dueDate)
+      .sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? ''));
+    if (withDate.length > 0) {
+      const days = Math.ceil((new Date(withDate[0].dueDate!).getTime() - Date.now()) / 86400000);
+      return {
+        title: withDate[0].title,
+        meta: days >= 0 ? `${days} gün kaldı` : `${Math.abs(days)} gün geçti`,
+        overdue: days < 0,
+      };
+    }
+    return {title: active[0].title, meta: 'Planlandı', overdue: false};
+  }, [maintenance, profile.odometerKm]);
+
+  const timeStr = clock.toLocaleTimeString('tr-TR', {hour: '2-digit', minute: '2-digit'});
+  const dateStr = clock.toLocaleDateString('tr-TR', {weekday: 'long', day: 'numeric', month: 'long'});
+
+  const parkedDirectionsUrl = parkedSpot?.lat !== null && parkedSpot?.lng !== null && parkedSpot
+    ? `https://www.google.com/maps/dir/?api=1&destination=${parkedSpot.lat},${parkedSpot.lng}&travelmode=walking`
+    : null;
+
+  const quickActions = [
+    {
+      label: 'Google Haritalar',
+      sub: 'Navigasyonu başlat',
+      href: 'https://www.google.com/maps',
+      icon: Navigation,
+      external: true,
+    },
+    {
+      label: 'Waze',
+      sub: 'Trafik ve rota',
+      href: 'https://waze.com/ul',
+      icon: MapPin,
+      external: true,
+    },
+    {
+      label: 'Spotify',
+      sub: 'Müzik ve podcast',
+      href: 'https://open.spotify.com',
+      icon: Music2,
+      external: true,
+    },
+    {
+      label: 'YouTube Music',
+      sub: 'Çalma listeleri',
+      href: 'https://music.youtube.com',
+      icon: Play,
+      external: true,
+    },
+    {
+      label: 'Opel Yol Yardım',
+      sub: '444 67 35 · 7/24',
+      href: 'tel:4446735',
+      icon: Phone,
+      external: false,
+    },
+    {
+      label: 'Acil Çağrı',
+      sub: '112 tek numara',
+      href: 'tel:112',
+      icon: Car,
+      external: false,
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      {/* Primary Pure Panel Dual-Screen Hero Split */}
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
+        {/* Left Display: Speedometer & Live Drive Telemetry */}
+        <div className="lg:col-span-7 flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
+          <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-white/[0.06] pb-4">
+            <div>
+              <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#F1F3F5]">
+                Pure Panel Sürüş Ekranı
+              </h1>
+              <p className="mt-1 text-sm text-[#9AA4B2] capitalize">
+                {dateStr}
+                <span className="mx-2 text-white/25" aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums text-[#CBD2DC]">{timeStr}</span>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void wakeLock.toggle()}
+              className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
+                wakeLock.active
+                  ? 'border-[#F5C400]/50 bg-[#F5C400]/15 text-[#F5C400]'
+                  : 'border-white/10 bg-white/[0.03] text-[#CBD2DC] hover:bg-white/[0.08]'
+              }`}
+              aria-pressed={wakeLock.active}
+            >
+              <Sun className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{wakeLock.active ? 'Ekran Açık' : 'Ekranı Açık Tut'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-12 items-center gap-6 py-4">
+            <div className="md:col-span-7 flex justify-center">
+              <SpeedArcGauge
+                speedKmh={gps.speedKmh}
+                speedLimitKmh={profile.speedLimitAlertKmh}
+                mode={gps.mode}
+              />
+            </div>
+
+            <div className="md:col-span-5 grid grid-cols-2 md:grid-cols-1 gap-4">
+              <div className="border-b border-white/[0.06] pb-3">
+                <span className="text-xs text-[#9AA4B2]">Sefer Mesafesi</span>
+                <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-[#F1F3F5]">
+                  {gps.tripDistanceKm.toFixed(2)} <span className="text-xs font-normal text-[#9AA4B2]">km</span>
+                </p>
+              </div>
+              <div className="border-b border-white/[0.06] pb-3">
+                <span className="text-xs text-[#9AA4B2]">Sürüş Süresi</span>
+                <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-[#F1F3F5]">
+                  {formatDuration(gps.tripSeconds)}
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-3 pt-1 col-span-2 md:col-span-1">
+                <div>
+                  <span className="text-xs text-[#9AA4B2]">Maksimum</span>
+                  <p className="mt-0.5 font-mono text-lg font-medium tabular-nums text-[#CBD2DC]">
+                    {gps.maxSpeedKmh} <span className="text-xs text-[#9AA4B2]">km/sa</span>
+                  </p>
+                </div>
+                <div>
+                  <span className="text-xs text-[#9AA4B2]">Pusula</span>
+                  <p className="mt-0.5 font-mono text-lg font-medium tabular-nums text-[#CBD2DC]">
+                    {headingToTurkish(gps.headingDeg)}
+                    {gps.headingDeg !== null ? ` ${gps.headingDeg}°` : ''}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {(gps.error || wakeLock.error) && (
+            <p role="alert" className="mb-3 rounded-xl border border-[#EF4444]/30 bg-[#EF4444]/10 px-4 py-2.5 text-xs text-[#FCA5A5]">
+              {gps.error ?? wakeLock.error}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3 border-t border-white/[0.06] pt-4">
+            {gps.mode === 'live' ? (
+              <button
+                type="button"
+                onClick={gps.stopAll}
+                className="inline-flex min-h-[48px] flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-[#EF4444] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#DC2626] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Square className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>GPS Durdur</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={gps.startLive}
+                className="inline-flex min-h-[48px] flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-[#F5C400] px-5 py-2.5 text-sm font-semibold text-[#0B0D10] hover:bg-[#FFD329] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <LocateFixed className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>GPS Başlat</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={gps.mode === 'demo' ? gps.stopAll : gps.startDemo}
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2.5 text-sm font-medium text-[#F1F3F5] hover:bg-white/[0.09] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <span>{gps.mode === 'demo' ? 'Önizlemeyi Durdur' : 'Önizleme Simülasyonu'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={gps.resetTrip}
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-sm font-medium text-[#9AA4B2] hover:text-white hover:bg-white/[0.05] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Sıfırla</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Right Display: 2024 Opel Mokka Hero Card */}
+        <div className="lg:col-span-5 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#13171D] flex flex-col justify-end min-h-[320px]">
+          {!heroImgFailed ? (
+            <img
+              src={MOKKA_IMAGES.heroStudio}
+              alt="2024 Opel Mokka stüdyo görünümü"
+              referrerPolicy="no-referrer"
+              onError={() => setHeroImgFailed(true)}
+              className="absolute inset-0 h-full w-full object-cover object-center"
+            />
+          ) : (
+            <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-[#181D25] to-[#0B0D10]">
+              <Car className="h-20 w-20 text-[#F5C400]/40" aria-hidden="true" />
+            </div>
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0B0D10] via-[#0B0D10]/55 to-transparent" />
+
+          <div className="relative p-6">
+            <p className="text-xs font-medium text-[#F5C400]">
+              {profile.plate}
+              <span className="mx-2 text-white/30" aria-hidden="true">·</span>
+              <span className="text-[#CBD2DC]">{profile.powertrain === 'elektrik' ? 'Elektrik' : 'Benzin'}</span>
+            </p>
+            <h2 className="mt-1 font-display text-2xl sm:text-3xl font-semibold tracking-tight text-white">
+              {profile.model}
+            </h2>
+            <p className="mt-0.5 text-sm text-[#CBD2DC]">
+              {profile.trim}
+              <span className="mx-2 text-white/30" aria-hidden="true">·</span>
+              <span>{profile.color}</span>
+            </p>
+
+            <div className="mt-5 flex flex-wrap items-end justify-between gap-4 border-t border-white/15 pt-4">
+              <div>
+                <span className="text-xs text-[#9AA4B2]">Güncel Kilometre</span>
+                <p className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-white">
+                  {profile.odometerKm.toLocaleString('tr-TR')} <span className="text-xs font-normal text-[#9AA4B2]">km</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('bakim')}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-white/10 px-4 py-2 text-sm font-medium text-white backdrop-blur-sm hover:bg-white/20 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <span>Araç Profili</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 4-Column Vehicle Status & Parking Strip */}
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {/* Park Spot */}
+        <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#13171D] p-5">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[#9AA4B2]">Park Konumu</span>
+              {parkedSpot && (
+                <button
+                  type="button"
+                  onClick={onClearParkedSpot}
+                  aria-label="Park kaydını sil"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#9AA4B2] hover:bg-white/5 hover:text-[#FCA5A5] cursor-pointer"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+            {parkedSpot ? (
+              <>
+                <p className="mt-2 font-display text-lg font-semibold text-[#F1F3F5]">
+                  {parkedSpot.note || 'GPS Konumu Kaydedildi'}
+                </p>
+                <p className="mt-1 font-mono text-xs tabular-nums text-[#9AA4B2]">
+                  {new Date(parkedSpot.savedAt).toLocaleString('tr-TR', {
+                    day: '2-digit',
+                    month: 'short',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </p>
+              </>
+            ) : (
+              <p className="mt-2 text-sm text-[#CBD2DC]">
+                Aracınızı park ettiğiniz yeri tek dokunuşla kaydedin.
+              </p>
+            )}
+          </div>
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            {showParkForm ? (
+              <form
+                className="w-full space-y-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  onSaveParkedSpot(parkNote.trim());
+                  setParkNote('');
+                  setShowParkForm(false);
+                }}
+              >
+                <input
+                  type="text"
+                  value={parkNote}
+                  onChange={(e) => setParkNote(e.target.value)}
+                  placeholder="Örn: B1 Katı, A-14"
+                  className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#0B0D10] px-3 py-2 text-xs text-white placeholder:text-[#6B7686] focus:border-[#F5C400] focus:outline-none"
+                />
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    className="flex-1 min-h-[40px] rounded-lg bg-[#F5C400] px-3 py-1.5 text-xs font-semibold text-[#0B0D10] cursor-pointer"
+                  >
+                    Kaydet
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowParkForm(false)}
+                    className="min-h-[40px] rounded-lg border border-white/10 px-3 py-1.5 text-xs text-[#CBD2DC] cursor-pointer"
+                  >
+                    İptal
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowParkForm(true)}
+                  className="flex-1 min-h-[44px] rounded-xl bg-white/[0.06] px-3 py-2 text-xs font-medium text-white hover:bg-white/[0.12] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  {parkedSpot ? 'Güncelle' : 'Konumu Kaydet'}
+                </button>
+                {parkedDirectionsUrl && (
+                  <a
+                    href={parkedDirectionsUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#F5C400] px-3 py-2 text-xs font-semibold text-[#0B0D10] hover:bg-[#FFD329] transition-colors whitespace-nowrap"
+                  >
+                    Aracıma Git
+                  </a>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Next Maintenance */}
+        <button
+          type="button"
+          onClick={() => onNavigate('bakim')}
+          className="text-left flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#13171D] p-5 hover:border-white/20 transition-colors cursor-pointer"
+        >
+          <div>
+            <span className="text-xs font-medium text-[#9AA4B2]">Sonraki Bakım</span>
+            <p className="mt-2 font-display text-lg font-semibold text-[#F1F3F5] line-clamp-2">
+              {nextMaintenance ? nextMaintenance.title : 'Bekleyen bakım yok'}
+            </p>
+          </div>
+          <p className={`mt-4 font-mono text-sm font-medium tabular-nums ${nextMaintenance?.overdue ? 'text-[#F87171]' : 'text-[#F5C400]'}`}>
+            {nextMaintenance ? nextMaintenance.meta : 'Takvimi görüntüle →'}
+          </p>
+        </button>
+
+        {/* Avg Consumption */}
+        <button
+          type="button"
+          onClick={() => onNavigate('seyir')}
+          className="text-left flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#13171D] p-5 hover:border-white/20 transition-colors cursor-pointer"
+        >
+          <div>
+            <span className="text-xs font-medium text-[#9AA4B2]">
+              {profile.powertrain === 'elektrik' ? 'Ortalama Tüketim (Şarj)' : 'Ortalama Yakıt Tüketimi'}
+            </span>
+            <p className="mt-2 font-mono text-3xl font-semibold tabular-nums text-[#F1F3F5]">
+              {avgConsumption !== null ? avgConsumption.toFixed(1) : '—'}
+              <span className="ml-1.5 text-xs font-normal text-[#9AA4B2]">{unitLabel}</span>
+            </p>
+          </div>
+          <p className="mt-4 text-xs text-[#9AA4B2]">
+            {fuelLogs.length} kayıt üzerinden hesaplandı
+          </p>
+        </button>
+
+        {/* Tire Pressure Reference */}
+        <button
+          type="button"
+          onClick={() => onNavigate('bakim')}
+          className="text-left flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#13171D] p-5 hover:border-white/20 transition-colors cursor-pointer"
+        >
+          <div>
+            <span className="text-xs font-medium text-[#9AA4B2]">Lastik Basınç Referansı</span>
+            <div className="mt-2 flex items-baseline gap-4 font-mono tabular-nums">
+              <div>
+                <span className="text-xs text-[#9AA4B2]">Ön </span>
+                <span className="text-2xl font-semibold text-[#F1F3F5]">{profile.frontTireBar}</span>
+              </div>
+              <div>
+                <span className="text-xs text-[#9AA4B2]">Arka </span>
+                <span className="text-2xl font-semibold text-[#F1F3F5]">{profile.rearTireBar}</span>
+              </div>
+              <span className="text-xs text-[#9AA4B2]">bar</span>
+            </div>
+          </div>
+          <p className="mt-4 text-xs text-[#9AA4B2]">
+            Kayıtlı soğuk lastik referans değeri
+          </p>
+        </button>
+      </section>
+
+      {/* Large Touch-Friendly Quick Actions */}
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
+        <div className="lg:col-span-8 rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
+          <div className="flex items-baseline justify-between gap-4">
+            <h2 className="font-display text-xl font-semibold text-[#F1F3F5]">Hızlı Sürüş Kısayolları</h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('rotalar')}
+              className="text-xs font-medium text-[#F5C400] hover:underline whitespace-nowrap cursor-pointer min-h-[36px]"
+            >
+              Tüm Rotalar
+            </button>
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {quickActions.map((action) => {
+              const Icon = action.icon;
+              return (
+                <a
+                  key={action.label}
+                  href={action.href}
+                  target={action.external ? '_blank' : undefined}
+                  rel={action.external ? 'noreferrer' : undefined}
+                  className="flex min-h-[76px] flex-col justify-between rounded-xl border border-white/[0.07] bg-[#181D25] p-4 hover:border-[#F5C400]/50 hover:bg-[#1D232D] transition-colors"
+                >
+                  <Icon className="h-5 w-5 text-[#F5C400]" aria-hidden="true" />
+                  <div className="mt-3">
+                    <p className="text-sm font-semibold text-[#F1F3F5] truncate">{action.label}</p>
+                    <p className="text-xs text-[#9AA4B2] truncate">{action.sub}</p>
+                  </div>
+                </a>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Android Auto Connection Promo Card */}
+        <button
+          type="button"
+          onClick={() => onNavigate('baglanti')}
+          className="lg:col-span-4 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#13171D] p-6 text-left flex flex-col justify-end min-h-[220px] group cursor-pointer"
+        >
+          {!panelImgFailed && (
+            <img
+              src={MOKKA_IMAGES.purePanel}
+              alt="Opel Mokka Pure Panel kokpit içi görünümü"
+              referrerPolicy="no-referrer"
+              onError={() => setPanelImgFailed(true)}
+              className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0B0D10] via-[#0B0D10]/70 to-[#0B0D10]/20" />
+          <div className="relative">
+            <h3 className="font-display text-xl font-semibold text-white">
+              Android Auto & Bluetooth Rehberi
+            </h3>
+            <p className="mt-1.5 text-sm text-[#CBD2DC]">
+              Kablo, Bluetooth ve özel uygulama kurulum adımlarını inceleyin.
+            </p>
+            <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-[#F5C400]">
+              Bağlantı Merkezini Aç
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </span>
+          </div>
+        </button>
+      </section>
+    </div>
+  );
+};

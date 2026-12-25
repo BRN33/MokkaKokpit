@@ -1,0 +1,260 @@
+import {ExternalLink, Navigation, Phone, Plus, Trash2} from 'lucide-react';
+import React, {useState} from 'react';
+import {MOKKA_IMAGES} from '../data/defaults';
+import {QuickContact, SavedDestination} from '../types';
+
+interface RoutesViewProps {
+  destinations: SavedDestination[];
+  contacts: QuickContact[];
+  onAddDestination: (dest: Omit<SavedDestination, 'id'>) => void;
+  onDeleteDestination: (id: string) => void;
+  onAddContact: (contact: Omit<QuickContact, 'id'>) => void;
+  onDeleteContact: (id: string) => void;
+}
+
+const DEST_LABELS: Record<SavedDestination['category'], string> = {
+  ev: 'Ev',
+  is: 'İş',
+  servis: 'Servis',
+  favori: 'Favori',
+};
+
+export const RoutesView: React.FC<RoutesViewProps> = ({
+  destinations,
+  contacts,
+  onAddDestination,
+  onDeleteDestination,
+  onAddContact,
+  onDeleteContact,
+}) => {
+  const [destName, setDestName] = useState('');
+  const [destAddress, setDestAddress] = useState('');
+  const [destCategory, setDestCategory] = useState<SavedDestination['category']>('favori');
+
+  const [contactName, setContactName] = useState('');
+  const [contactRole, setContactRole] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [imgFailed, setImgFailed] = useState(false);
+
+  const handleDestSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!destName.trim() || !destAddress.trim()) return;
+    onAddDestination({
+      name: destName.trim(),
+      address: destAddress.trim(),
+      category: destCategory,
+    });
+    setDestName('');
+    setDestAddress('');
+  };
+
+  const handleContactSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!contactName.trim() || !contactPhone.trim()) return;
+    onAddContact({
+      name: contactName.trim(),
+      role: contactRole.trim() || 'Hızlı Arama',
+      phone: contactPhone.trim(),
+    });
+    setContactName('');
+    setContactRole('');
+    setContactPhone('');
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header Split Banner */}
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
+        <div className="lg:col-span-7 flex flex-col justify-center rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
+          <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#F1F3F5]">
+            Kayıtlı Rotalar ve Hızlı Arama
+          </h1>
+          <p className="mt-2 max-w-xl text-sm leading-relaxed text-[#9AA4B2]">
+            Sık gittiğiniz adresleri tek dokunuşla Google Haritalar veya Waze üzerinden başlatın; acil durum ve servis numaralarını büyük tuş hedefleriyle elinizin altında tutun.
+          </p>
+        </div>
+        <div className="lg:col-span-5 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#13171D] min-h-[160px]">
+          {!imgFailed && (
+            <img
+              src={MOKKA_IMAGES.routeNight}
+              alt="Akşam sürüşü şehir bulvarı"
+              referrerPolicy="no-referrer"
+              onError={() => setImgFailed(true)}
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0B0D10]/85 via-[#0B0D10]/25 to-transparent" />
+          <p className="absolute bottom-4 left-5 right-5 text-xs font-medium text-[#F1F3F5]">
+            Tek dokunuşla navigasyona aktarılır · Çevrimdışı kaydedilir
+          </p>
+        </div>
+      </section>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+        {/* Saved Destinations */}
+        <div className="lg:col-span-7 space-y-6">
+          <div className="rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
+            <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">Kayıtlı Hedefler</h2>
+            <ul className="mt-4 divide-y divide-white/[0.06]">
+              {destinations.map((dest) => {
+                const encoded = encodeURIComponent(dest.address);
+                const gmapsUrl = `https://www.google.com/maps/search/?api=1&query=${encoded}`;
+                const wazeUrl = `https://waze.com/ul?q=${encoded}&navigate=yes`;
+                return (
+                  <li key={dest.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[#F1F3F5] truncate">{dest.name}</p>
+                      <p className="mt-0.5 text-xs text-[#9AA4B2] truncate">
+                        {DEST_LABELS[dest.category]}
+                        <span className="mx-1.5 text-white/25" aria-hidden="true">·</span>
+                        {dest.address}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <a
+                        href={gmapsUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#F5C400] px-3.5 py-2 text-xs font-semibold text-[#0B0D10] hover:bg-[#FFD329] transition-colors whitespace-nowrap"
+                      >
+                        <Navigation className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Google</span>
+                      </a>
+                      <a
+                        href={wazeUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3.5 py-2 text-xs font-medium text-[#F1F3F5] hover:bg-white/[0.1] transition-colors whitespace-nowrap"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Waze</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteDestination(dest.id)}
+                        aria-label="Hedefi sil"
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-[#9AA4B2] hover:bg-white/[0.05] hover:text-[#FCA5A5] cursor-pointer"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <form onSubmit={handleDestSubmit} className="mt-5 border-t border-white/[0.06] pt-5 grid grid-cols-1 gap-3 sm:grid-cols-12">
+              <input
+                type="text"
+                required
+                value={destName}
+                onChange={(e) => setDestName(e.target.value)}
+                placeholder="Hedef adı (örn: Ev)"
+                className="sm:col-span-4 min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#F5C400] focus:outline-none"
+              />
+              <input
+                type="text"
+                required
+                value={destAddress}
+                onChange={(e) => setDestAddress(e.target.value)}
+                placeholder="Adres veya semt"
+                className="sm:col-span-4 min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#F5C400] focus:outline-none"
+              />
+              <select
+                value={destCategory}
+                onChange={(e) => setDestCategory(e.target.value as SavedDestination['category'])}
+                className="sm:col-span-2 min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-2 text-sm text-white focus:border-[#F5C400] focus:outline-none"
+              >
+                <option value="ev">Ev</option>
+                <option value="is">İş</option>
+                <option value="servis">Servis</option>
+                <option value="favori">Favori</option>
+              </select>
+              <button
+                type="submit"
+                className="sm:col-span-2 inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-white/[0.08] px-3 text-sm font-medium text-white hover:bg-white/[0.15] cursor-pointer"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>Ekle</span>
+              </button>
+            </form>
+          </div>
+        </div>
+
+        {/* Quick Dial Contacts */}
+        <div className="lg:col-span-5 rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
+          <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">Hızlı Arama Kişileri</h2>
+          <ul className="mt-4 space-y-3">
+            {contacts.map((contact) => (
+              <li
+                key={contact.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#181D25] p-3.5"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#F1F3F5] truncate">{contact.name}</p>
+                  <p className="text-xs text-[#9AA4B2] truncate">
+                    {contact.role}
+                    <span className="mx-1.5 text-white/25" aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">{contact.phone}</span>
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <a
+                    href={`tel:${contact.phone.replace(/\s+/g, '')}`}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#22C55E] px-3.5 py-2 text-xs font-semibold text-[#0B0D10] hover:bg-[#16A34A] transition-colors whitespace-nowrap"
+                  >
+                    <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Ara</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteContact(contact.id)}
+                    aria-label="Kişiyi sil"
+                    className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-[#9AA4B2] hover:bg-white/[0.06] hover:text-[#FCA5A5] cursor-pointer"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          <form onSubmit={handleContactSubmit} className="mt-5 border-t border-white/[0.06] pt-5 space-y-3">
+            <input
+              type="text"
+              required
+              value={contactName}
+              onChange={(e) => setContactName(e.target.value)}
+              placeholder="Kişi veya servis adı"
+              className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#F5C400] focus:outline-none"
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <input
+                type="text"
+                value={contactRole}
+                onChange={(e) => setContactRole(e.target.value)}
+                placeholder="Not (örn: Sigorta)"
+                className="min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#F5C400] focus:outline-none"
+              />
+              <input
+                type="tel"
+                required
+                value={contactPhone}
+                onChange={(e) => setContactPhone(e.target.value)}
+                placeholder="05XX..."
+                className="min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 font-mono text-sm text-white placeholder:text-[#6B7686] focus:border-[#F5C400] focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              className="w-full inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-white/[0.08] px-4 text-sm font-medium text-white hover:bg-white/[0.15] cursor-pointer"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Kişi Ekle</span>
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+};
