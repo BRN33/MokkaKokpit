@@ -399,7 +399,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
                 Android Auto APK Projesini İndir (.zip)
               </h3>
               <p className="text-xs leading-relaxed text-[#9AA4B2] max-w-2xl">
-                Yerel Android Bluetooth köprülü v1.1.0 projesi, Android Auto ekranı (<code className="text-[#CBD2DC]">CarAppService</code>) ve otomatik GitHub Actions derleme dosyası tek pakettedir.
+                v1.2.0 paketi; Play Console gerektirmeden <em>Bilinmeyen kaynaklar</em> ile görünen Android Auto <code className="text-[#CBD2DC]">MediaBrowserService</code> ekranı, yerel Android Bluetooth köprüsü ve otomatik GitHub Actions derleme iş akışını içerir.
               </p>
             </div>
             <button

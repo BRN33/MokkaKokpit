@@ -35,7 +35,7 @@
         android:theme="@style/Theme.MokkaKokpit"
         android:usesCleartextTraffic="false">
 
-        <!-- Android Auto bildirimleri -->
+        <!-- Android Auto Medya bildirimi (Bilinmeyen kaynaklar ile Play Console'suz görünür) -->
         <meta-data
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
@@ -43,7 +43,7 @@
             android:name="androidx.car.app.minCarApiLevel"
             android:value="1" />
 
-        <!-- Telefon Ekranı (Mokka Kokpit WebView - tamamen çevrimdışı assets) -->
+        <!-- Telefon Ekranı (Mokka Kokpit WebView - tamamen çevrimdışı + yerel Bluetooth) -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -55,7 +55,18 @@
             </intent-filter>
         </activity>
 
-        <!-- 2024 Opel Mokka Android Auto Ekranı -->
+        <!-- Play Console gerektirmeden Android Auto'da görünen MediaBrowserService -->
+        <service
+            android:name=".MokkaMediaBrowserService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
+        <!-- İleride Play Console Dahili Test kullanmak isterseniz automotive_app_desc.xml'e template ekleyip açabilirsiniz
         <service
             android:name=".MokkaCarAppService"
             android:exported="true"
@@ -66,6 +77,7 @@
                 <category android:name="androidx.car.app.category.POI" />
             </intent-filter>
         </service>
+        -->
     </application>
 
 </manifest>
