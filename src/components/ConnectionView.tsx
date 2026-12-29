@@ -413,7 +413,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
                 Android Auto APK Projesini İndir (.zip)
               </h3>
               <p className="text-xs leading-relaxed text-[#9AA4B2] max-w-2xl">
-                v1.4.0 paketi; canlı GitHub Pages arayüz güncellemesi + çevrimdışı yedek, 2024 Mokka kapak görselli Android Auto <code className="text-[#CBD2DC]">MediaBrowserService</code> ekranı ve yerel Android Bluetooth köprüsünü içerir.
+                v1.5.0 paketi; Android Auto üzerinde canlı GPS hız kadranı (<code className="text-[#CBD2DC]">Oynat</code> ile başlar), pusula, sefer mesafesi, canlı GitHub Pages arayüzü ve yerel Bluetooth köprüsünü içerir.
               </p>
             </div>
             <button

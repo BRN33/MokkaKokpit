@@ -1,8 +1,20 @@
 package com.mokka.kokpit
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.media.MediaDescription
 import android.media.MediaMetadata
 import android.media.browse.MediaBrowser
@@ -10,22 +22,105 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.service.media.MediaBrowserService
+import androidx.core.content.ContextCompat
+import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Android Auto "Bilinmeyen kaynaklar" (Unknown Sources) desteği için
- * MediaBrowserService tabanlı 2024 Opel Mokka Kokpit ekranı.
- * Play Console olmadan da Android Auto başlatıcısında görünür.
+ * canlı GPS hız göstergeli ve Pure Panel tasarımlı MediaBrowserService.
  */
 class MokkaMediaBrowserService : MediaBrowserService() {
 
     private lateinit var mediaSession: MediaSession
+    private var locationManager: LocationManager? = null
     private var mokkaArtBitmap: Bitmap? = null
+    private var gaugeBitmap: Bitmap? = null
+    private var gaugeCanvas: Canvas? = null
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var isTracking = false
+    private var startTimeMs = 0L
+    private var lastLocation: Location? = null
+    private var currentSpeedKmh = 0
+    private var maxSpeedKmh = 0
+    private var currentHeading: Float? = null
+    private var currentAltitudeM: Int? = null
+    private var tripDistanceKm = 0.0
+    private var lastMetadataPushMs = 0L
+
+    private val clockRunnable = object : Runnable {
+        override fun run() {
+            if (!isTracking) return
+            pushLiveDashboard()
+            handler.postDelayed(this, 1000L)
+        }
+    }
+
+    private val locationListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            if (!isTracking) return
+
+            val speedKmh = if (location.hasSpeed() && location.speed > 0f) {
+                (location.speed * 3.6f).roundToInt()
+            } else {
+                0
+            }
+
+            currentSpeedKmh = speedKmh
+            if (speedKmh > maxSpeedKmh) maxSpeedKmh = speedKmh
+
+            if (location.hasBearing()) {
+                currentHeading = location.bearing
+            }
+            if (location.hasAltitude()) {
+                currentAltitudeM = location.altitude.roundToInt()
+            }
+
+            lastLocation?.let { prev ->
+                val meters = prev.distanceTo(location)
+                // GPS sapmalarını filtrele (8m altı / gerçek dışı sıçrama üstü)
+                if (meters in 8f..1500f) {
+                    tripDistanceKm += meters / 1000.0
+                    lastLocation = location
+                }
+            } ?: run {
+                lastLocation = location
+            }
+
+            val now = System.currentTimeMillis()
+            if (now - lastMetadataPushMs >= 800L) {
+                pushLiveDashboard()
+            }
+        }
+
+        override fun onProviderDisabled(provider: String) {
+            if (isTracking) {
+                updateNowPlaying(
+                    "GPS Kapalı",
+                    "Konumu Açın · Mokka Kokpit",
+                    "Canlı hız için telefon konum servisini açın",
+                    mokkaArtBitmap
+                )
+            }
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {
+            // Android 10+ uyumu
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
 
+        locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         mokkaArtBitmap = loadMokkaArt()
+        gaugeBitmap = Bitmap.createBitmap(384, 384, Bitmap.Config.RGB_565)
+        gaugeCanvas = gaugeBitmap?.let { Canvas(it) }
 
         mediaSession = MediaSession(this, "MokkaKokpitMediaSession").apply {
             setCallback(object : MediaSession.Callback() {
@@ -34,15 +129,15 @@ class MokkaMediaBrowserService : MediaBrowserService() {
                 }
 
                 override fun onPlay() {
-                    updateNowPlaying(
-                        "2024 Opel Mokka",
-                        "Mokka Kokpit",
-                        "Hızlı İşlem sekmesinden seçim yapın"
-                    )
+                    startLiveTracking()
                 }
 
                 override fun onPause() {
-                    updatePlaybackState(PlaybackState.STATE_PAUSED)
+                    stopLiveTracking()
+                }
+
+                override fun onSkipToNext() {
+                    resetTripStats()
                 }
             })
 
@@ -50,8 +145,9 @@ class MokkaMediaBrowserService : MediaBrowserService() {
             setMetadata(
                 buildMetadata(
                     "2024 Opel Mokka",
-                    "Mokka Kokpit",
-                    "Ön 2.4 · Arka 2.2 bar · Bakım 15.000 km"
+                    "Canlı GPS için Oynat'a basın",
+                    "Ön 2.4 · Arka 2.2 bar · Bakım 15.000 km",
+                    mokkaArtBitmap
                 )
             )
             isActive = true
@@ -61,10 +157,14 @@ class MokkaMediaBrowserService : MediaBrowserService() {
     }
 
     override fun onDestroy() {
+        stopLiveTracking()
         mediaSession.isActive = false
         mediaSession.release()
         mokkaArtBitmap?.recycle()
         mokkaArtBitmap = null
+        gaugeBitmap?.recycle()
+        gaugeBitmap = null
+        gaugeCanvas = null
         super.onDestroy()
     }
 
@@ -81,19 +181,24 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         result: Result<MutableList<MediaBrowser.MediaItem>>
     ) {
         val items = when (parentId) {
-            // 2 kısa sekme: Android Auto'da "…" kırpılması ve "Diğer" sekmesi oluşmaz
             ROOT_ID -> mutableListOf(
-                browsableItem(FOLDER_ACTIONS, "Hızlı İşlem", "Servis, yakıt, şarj ve yol yardım"),
+                browsableItem(FOLDER_ACTIONS, "Hızlı İşlem", "Canlı GPS, servis, yakıt ve yardım"),
                 browsableItem(FOLDER_SPECS, "Mokka Bilgi", "Lastik basıncı ve bakım aralığı")
             )
 
             FOLDER_ACTIONS -> mutableListOf(
+                playableItem(
+                    ID_LIVE_GPS,
+                    if (isTracking) "Canlı GPS Durdur ($currentSpeedKmh km/sa)" else "Canlı GPS Başlat",
+                    "Hız kadranı, pusula ve sefer mesafesi"
+                ),
+                playableItem(ID_RESET_TRIP, "Seferi Sıfırla", "Mesafe, süre ve maksimum hızı sıfırla"),
                 playableItem(ID_SERVICE, "Opel Yetkili Servis", "En yakın servise rota başlat"),
                 playableItem(ID_FUEL, "Akaryakıt İstasyonu", "Haritada ara ve rota başlat"),
                 playableItem(ID_CHARGE, "Şarj İstasyonu", "Mokka Elektrik şarj noktaları"),
                 playableItem(ID_ASSIST, "Opel Yol Yardım", "444 67 35 hattını ara"),
                 playableItem(ID_EMERGENCY, "Acil Çağrı (112)", "Acil arama ekranını aç"),
-                playableItem(ID_OPEN_PHONE, "Telefonda Kokpit", "Tam ekran GPS hız ve tüketim paneli")
+                playableItem(ID_OPEN_PHONE, "Telefonda Kokpit", "Tam ekran hız ve tüketim paneli")
             )
 
             FOLDER_SPECS -> mutableListOf(
@@ -111,36 +216,214 @@ class MokkaMediaBrowserService : MediaBrowserService() {
 
     private fun handleSelection(id: String) {
         when (id) {
+            ID_LIVE_GPS -> if (isTracking) stopLiveTracking() else startLiveTracking()
+            ID_RESET_TRIP -> resetTripStats()
             ID_SERVICE -> {
-                updateNowPlaying("Opel Yetkili Servis", "Navigasyon", "Haritada aranıyor...")
+                updateNowPlaying("Opel Yetkili Servis", "Navigasyon", "Haritada aranıyor...", mokkaArtBitmap)
                 launchIntent(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode("Opel Yetkili Servis")}")))
             }
             ID_FUEL -> {
-                updateNowPlaying("Akaryakıt İstasyonu", "Navigasyon", "Haritada aranıyor...")
+                updateNowPlaying("Akaryakıt İstasyonu", "Navigasyon", "Haritada aranıyor...", mokkaArtBitmap)
                 launchIntent(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode("akaryakit istasyonu")}")))
             }
             ID_CHARGE -> {
-                updateNowPlaying("Şarj İstasyonu", "Navigasyon", "Haritada aranıyor...")
+                updateNowPlaying("Şarj İstasyonu", "Navigasyon", "Haritada aranıyor...", mokkaArtBitmap)
                 launchIntent(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode("elektrikli arac sarj istasyonu")}")))
             }
             ID_ASSIST -> {
-                updateNowPlaying("Opel Yol Yardım", "444 67 35", "Arama başlatılıyor...")
+                updateNowPlaying("Opel Yol Yardım", "444 67 35", "Arama başlatılıyor...", mokkaArtBitmap)
                 launchIntent(Intent(Intent.ACTION_DIAL, Uri.parse("tel:4446735")))
             }
             ID_EMERGENCY -> {
-                updateNowPlaying("Acil Çağrı", "112", "Acil arama ekranı açılıyor...")
+                updateNowPlaying("Acil Çağrı", "112", "Acil arama ekranı açılıyor...", mokkaArtBitmap)
                 launchIntent(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112")))
             }
             ID_OPEN_PHONE -> {
-                updateNowPlaying("Mokka Kokpit", "Telefon Ekranı", "GPS hız paneli açılıyor...")
                 launchIntent(Intent(this, MainActivity::class.java))
             }
-            ID_SPEC_TIRES -> updateNowPlaying("Lastik Basıncı", "Ön 2.4 · Arka 2.2 bar", "Soğuk lastik referansı")
-            ID_SPEC_SERVICE -> updateNowPlaying("Periyodik Bakım", "15.000 km / 12 Ay", "Yağ ve filtre değişim aralığı")
-            ID_SPEC_BRAKE -> updateNowPlaying("Fren Hidroliği", "2 Yılda Bir", "Balata ve hidrolik kontrolü")
-            ID_SPEC_TUV -> updateNowPlaying("TÜVTÜRK Muayene", "3 Yıl", "İlk muayene periyodu")
+            ID_SPEC_TIRES -> updateNowPlaying("Lastik Basıncı", "Ön 2.4 · Arka 2.2 bar", "Soğuk lastik referansı", mokkaArtBitmap)
+            ID_SPEC_SERVICE -> updateNowPlaying("Periyodik Bakım", "15.000 km / 12 Ay", "Yağ ve filtre değişim aralığı", mokkaArtBitmap)
+            ID_SPEC_BRAKE -> updateNowPlaying("Fren Hidroliği", "2 Yılda Bir", "Balata ve hidrolik kontrolü", mokkaArtBitmap)
+            ID_SPEC_TUV -> updateNowPlaying("TÜVTÜRK Muayene", "3 Yıl", "İlk muayene periyodu", mokkaArtBitmap)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startLiveTracking() {
+        val hasPermission = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!hasPermission) {
+            isTracking = false
+            updatePlaybackState(PlaybackState.STATE_PAUSED)
+            updateNowPlaying(
+                "Konum İzni Gerekli",
+                "Telefonda Mokka Kokpit'i açın",
+                "Konum izni verip tekrar Oynat'a basın",
+                mokkaArtBitmap
+            )
+            return
+        }
+
+        val lm = locationManager ?: return
+        isTracking = true
+        if (startTimeMs == 0L) {
+            startTimeMs = System.currentTimeMillis()
+        }
+
+        try {
+            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 1f, locationListener, Looper.getMainLooper())
+            }
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2500L, 5f, locationListener, Looper.getMainLooper())
+            }
+        } catch (_: Exception) {
+            // Sağlayıcı hatasında devam et
+        }
+
+        updatePlaybackState(PlaybackState.STATE_PLAYING)
+        pushLiveDashboard()
+        handler.removeCallbacks(clockRunnable)
+        handler.postDelayed(clockRunnable, 1000L)
+        notifyChildrenChanged(FOLDER_ACTIONS)
+    }
+
+    private fun stopLiveTracking() {
+        isTracking = false
+        handler.removeCallbacks(clockRunnable)
+        try {
+            locationManager?.removeUpdates(locationListener)
+        } catch (_: Exception) {
+            // Sessiz geç
         }
         updatePlaybackState(PlaybackState.STATE_PAUSED)
+        val summary = String.format(Locale("tr", "TR"), "%.1f km · Maks %d km/sa", tripDistanceKm, maxSpeedKmh)
+        updateNowPlaying("2024 Opel Mokka", summary, "Canlı GPS durduruldu · Devam için Oynat", mokkaArtBitmap)
+        notifyChildrenChanged(FOLDER_ACTIONS)
+    }
+
+    private fun resetTripStats() {
+        tripDistanceKm = 0.0
+        maxSpeedKmh = currentSpeedKmh
+        lastLocation = null
+        startTimeMs = if (isTracking) System.currentTimeMillis() else 0L
+        if (isTracking) {
+            pushLiveDashboard()
+        } else {
+            updateNowPlaying("Sefer Sıfırlandı", "0.0 km · 00:00", "Canlı GPS için Oynat'a basın", mokkaArtBitmap)
+        }
+    }
+
+    private fun pushLiveDashboard() {
+        lastMetadataPushMs = System.currentTimeMillis()
+        val dir = headingToTurkish(currentHeading)
+        val elapsedSec = if (startTimeMs > 0L) ((System.currentTimeMillis() - startTimeMs) / 1000L).coerceAtLeast(0L) else 0L
+        val timeText = formatDuration(elapsedSec)
+        val distText = String.format(Locale("tr", "TR"), "%.1f km", tripDistanceKm)
+        val altText = currentAltitudeM?.let { " · ${it}m" } ?: ""
+
+        val title = "$currentSpeedKmh km/sa · $dir"
+        val artist = "$distText · Maks $maxSpeedKmh · $timeText$altText"
+        val subtitle = "2024 Opel Mokka · Canlı GPS"
+
+        val liveGauge = drawSpeedometerBitmap(currentSpeedKmh, dir, distText, timeText)
+        updateNowPlaying(title, artist, subtitle, liveGauge ?: mokkaArtBitmap)
+    }
+
+    private fun drawSpeedometerBitmap(
+        speedKmh: Int,
+        headingLabel: String,
+        distText: String,
+        timeText: String
+    ): Bitmap? {
+        val bmp = gaugeBitmap ?: return null
+        val canvas = gaugeCanvas ?: return null
+
+        val w = bmp.width.toFloat()
+        val h = bmp.height.toFloat()
+        val cx = w / 2f
+        val cy = h / 2f
+        val radius = 148f
+        val isOverLimit = speedKmh > SPEED_LIMIT_KMH
+        val accentColor = if (isOverLimit) Color.parseColor("#EF4444") else Color.parseColor("#F5C400")
+
+        canvas.drawColor(Color.parseColor("#0B0D10"))
+
+        val arcBounds = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
+        val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 20f
+            strokeCap = Paint.Cap.ROUND
+            color = Color.parseColor("#232934")
+        }
+        canvas.drawArc(arcBounds, 140f, 260f, false, trackPaint)
+
+        val clamped = speedKmh.coerceIn(0, 200)
+        if (clamped > 0) {
+            val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 20f
+                strokeCap = Paint.Cap.ROUND
+                color = accentColor
+            }
+            val sweep = (clamped / 200f) * 260f
+            canvas.drawArc(arcBounds, 140f, sweep, false, activePaint)
+        }
+
+        val speedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isOverLimit) Color.parseColor("#FCA5A5") else Color.parseColor("#F1F3F5")
+            textSize = 104f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        canvas.drawText(speedKmh.toString(), cx, cy + 20f, speedPaint)
+
+        val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#9AA4B2")
+            textSize = 22f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        }
+        canvas.drawText("km/sa", cx, cy + 58f, unitPaint)
+
+        val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentColor
+            textSize = 21f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        canvas.drawText("$distText · $headingLabel", cx, cy + 114f, metaPaint)
+
+        val timePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CBD2DC")
+            textSize = 19f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        }
+        canvas.drawText(timeText, cx, cy + 144f, timePaint)
+
+        return bmp
+    }
+
+    private fun headingToTurkish(deg: Float?): String {
+        if (deg == null || deg.isNaN()) return "GPS"
+        val dirs = arrayOf("K", "KD", "D", "GD", "G", "GB", "B", "KB")
+        val idx = ((((deg % 360f) + 360f) % 360f) / 45f).roundToInt() % 8
+        return "${dirs[idx]} ${deg.roundToInt()}°"
+    }
+
+    private fun formatDuration(totalSec: Long): String {
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val s = totalSec % 60L
+        return if (h > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+        } else {
+            String.format(Locale.US, "%02d:%02d", m, s)
+        }
     }
 
     private fun loadMokkaArt(): Bitmap? {
@@ -151,12 +434,11 @@ class MokkaMediaBrowserService : MediaBrowserService() {
             }
             val decoded = BitmapFactory.decodeResource(resources, R.drawable.mokka_art, opts)
                 ?: return null
-            // Android Binder IPC sınırını (1 MB) aşmamak için güvenli 512px merkez kare/ölçekli kapak
             val size = minOf(decoded.width, decoded.height)
             val x = (decoded.width - size) / 2
             val y = (decoded.height - size) / 2
             val square = Bitmap.createBitmap(decoded, x, y, size, size)
-            val scaled = Bitmap.createScaledBitmap(square, 512, 512, true)
+            val scaled = Bitmap.createScaledBitmap(square, 384, 384, true)
             if (square != decoded && square != scaled) square.recycle()
             if (decoded != scaled) decoded.recycle()
             scaled
@@ -165,15 +447,19 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         }
     }
 
-    private fun buildMetadata(title: String, artist: String, subtitle: String): MediaMetadata {
+    private fun buildMetadata(
+        title: String,
+        artist: String,
+        subtitle: String,
+        art: Bitmap?
+    ): MediaMetadata {
         val builder = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
             .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, subtitle)
             .putLong(MediaMetadata.METADATA_KEY_DURATION, -1L)
-        mokkaArtBitmap?.let { art ->
-            builder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
-            builder.putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, art)
+        art?.let {
+            builder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it)
         }
         return builder.build()
     }
@@ -187,8 +473,8 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         }
     }
 
-    private fun updateNowPlaying(title: String, artist: String, subtitle: String) {
-        mediaSession.setMetadata(buildMetadata(title, artist, subtitle))
+    private fun updateNowPlaying(title: String, artist: String, subtitle: String, art: Bitmap?) {
+        mediaSession.setMetadata(buildMetadata(title, artist, subtitle, art))
     }
 
     private fun updatePlaybackState(state: Int) {
@@ -199,9 +485,11 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         return PlaybackState.Builder()
             .setActions(
                 PlaybackState.ACTION_PLAY or
+                    PlaybackState.ACTION_PAUSE or
+                    PlaybackState.ACTION_SKIP_TO_NEXT or
                     PlaybackState.ACTION_PLAY_FROM_MEDIA_ID
             )
-            .setState(state, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1.0f)
+            .setState(state, PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (state == PlaybackState.STATE_PLAYING) 1.0f else 0f)
             .build()
     }
 
@@ -224,9 +512,12 @@ class MokkaMediaBrowserService : MediaBrowserService() {
     }
 
     companion object {
+        private const val SPEED_LIMIT_KMH = 130
         private const val ROOT_ID = "mokka_root"
         private const val FOLDER_ACTIONS = "folder_actions"
         private const val FOLDER_SPECS = "folder_specs"
+        private const val ID_LIVE_GPS = "action_live_gps"
+        private const val ID_RESET_TRIP = "action_reset_trip"
         private const val ID_OPEN_PHONE = "open_phone"
         private const val ID_SERVICE = "action_service"
         private const val ID_FUEL = "action_fuel"
