@@ -93,15 +93,16 @@ jobs:
           cp android-auto-app/app/build/outputs/apk/debug/app-debug.apk MokkaKokpit.apk
           VER=$(grep -oE 'versionName\s*=\s*"[^"]+"' android-auto-app/app/build.gradle.kts | head -n1 | cut -d'"' -f2)
           BUILD_TIME=$(date -u +"%Y-%m-%d %H:%M UTC")
+          TAG="v${VER:-1.5.0}-b${GITHUB_RUN_NUMBER}"
           echo "version=${VER:-1.5.0}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "build_time=${BUILD_TIME}" >> "$GITHUB_OUTPUT"
 
       - name: Doğrudan indirilebilir GitHub Release yayınla
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          target_commitish: ${{ github.sha }}
-          name: Mokka Kokpit v${{ steps.apk_meta.outputs.version }} (En Güncel APK)
+          tag_name: ${{ steps.apk_meta.outputs.tag }}
+          name: Mokka Kokpit v${{ steps.apk_meta.outputs.version }} (#${{ github.run_number }})
           body: |
             2024 Opel Mokka için en güncel **MokkaKokpit.apk** (**v${{ steps.apk_meta.outputs.version }}**) dosyası aşağıdadır (ZIP açmadan doğrudan indirip kurabilirsiniz).
 
