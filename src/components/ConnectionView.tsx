@@ -17,6 +17,8 @@ interface PairedDevice {
 
 interface AndroidBridgeLike {
   isNativeAndroid: () => boolean;
+  getAppVersion?: () => string;
+  openReleasesPage?: () => void;
   hasBluetoothPermission: () => boolean;
   requestBluetoothPermission: () => void;
   isBluetoothEnabled: () => boolean;
@@ -110,7 +112,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
     setZipStatus(null);
     setZipDownloading(true);
     try {
-      const res = await fetch(`/mokka-android-auto-project.zip?v=${Date.now()}`, {
+      const res = await fetch(`${import.meta.env.BASE_URL}mokka-android-auto-project.zip?v=${Date.now()}`, {
         cache: 'no-store',
         headers: {Accept: 'application/zip, application/octet-stream'},
       });
@@ -257,20 +259,32 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
             </div>
             <p className="mt-3 text-sm leading-relaxed text-[#CBD2DC]">
               {nativeBridge
-                ? 'Mokka Kokpit şu an cihazınızda yerel Android uygulaması (APK) olarak çevrimdışı çalışıyor. Sürüş sırasında ekran açık kalır.'
+                ? `Mokka Kokpit cihazınızda yerel Android uygulaması (APK${nativeBridge.getAppVersion ? ` v${nativeBridge.getAppVersion()}` : ''}) olarak çalışıyor. Arayüz güncellemeleri internet varken otomatik alınır, internet yokken gömülü sürüm kullanılır.`
                 : 'Bu kokpiti ana ekranınıza kurduğunuzda tarayıcı çubuğu gizlenir, tam ekran yatay/dikey sürüş modunda açılır ve otopark/tünel gibi internet olmayan yerlerde çalışmaya devam eder.'}
             </p>
           </div>
           <div className="mt-6 flex flex-wrap gap-3">
             {nativeBridge ? (
-              <button
-                type="button"
-                onClick={() => nativeBridge.openAndroidAutoSettings()}
-                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#F5C400] px-5 py-3 text-sm font-semibold text-[#0B0D10] hover:bg-[#FFD329] transition-colors cursor-pointer"
-              >
-                <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Android Auto Ayarları</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => nativeBridge.openAndroidAutoSettings()}
+                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#F5C400] px-5 py-3 text-sm font-semibold text-[#0B0D10] hover:bg-[#FFD329] transition-colors cursor-pointer"
+                >
+                  <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Android Auto Ayarları</span>
+                </button>
+                {nativeBridge.openReleasesPage && (
+                  <button
+                    type="button"
+                    onClick={() => nativeBridge.openReleasesPage?.()}
+                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.05] px-4 py-3 text-sm font-medium text-white hover:bg-white/[0.1] transition-colors cursor-pointer"
+                  >
+                    <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Yeni APK Kontrol Et</span>
+                  </button>
+                )}
+              </>
             ) : (
               <PWAInstallButton variant="panel" />
             )}
@@ -399,7 +413,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
                 Android Auto APK Projesini İndir (.zip)
               </h3>
               <p className="text-xs leading-relaxed text-[#9AA4B2] max-w-2xl">
-                v1.2.0 paketi; Play Console gerektirmeden <em>Bilinmeyen kaynaklar</em> ile görünen Android Auto <code className="text-[#CBD2DC]">MediaBrowserService</code> ekranı, yerel Android Bluetooth köprüsü ve otomatik GitHub Actions derleme iş akışını içerir.
+                v1.3.0 paketi; canlı GitHub Pages arayüz güncellemesi + çevrimdışı yedek, Play Console gerektirmeyen Android Auto <code className="text-[#CBD2DC]">MediaBrowserService</code> ekranı ve yerel Android Bluetooth köprüsünü içerir.
               </p>
             </div>
             <button

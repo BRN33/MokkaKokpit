@@ -1,12 +1,21 @@
-name: Mokka Kokpit APK Derle
+name: Mokka Kokpit Yayınla (Pages + APK)
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages-and-apk"
+  cancel-in-progress: false
+
 jobs:
-  build-apk:
+  build-and-release-apk:
     runs-on: ubuntu-latest
     steps:
       - name: Kaynak kodları al
@@ -17,10 +26,11 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Web uygulamasını derle
-        run: |
-          npm install --legacy-peer-deps --no-audit --no-fund
-          npm run build
+      - name: Bağımlılıkları kur
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: Çevrimdışı APK web paketini derle
+        run: VITE_BASE_PATH=/ npm run build
 
       - name: Web çıktısını Android APK içine kopyala
         run: |
@@ -58,6 +68,16 @@ jobs:
             "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
           fi
 
+      - name: Sabit imza anahtarını yükle (varsa)
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p "$HOME/.android"
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$HOME/.android/debug.keystore"
+            echo "Custom debug.keystore restored."
+          fi
+
       - name: Gradle 8.10.2 hazırla
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -67,9 +87,56 @@ jobs:
         working-directory: android-auto-app
         run: gradle assembleDebug --no-daemon
 
-      - name: APK dosyasını yayınla
+      - name: APK dosyasını Release için hazırla
+        run: cp android-auto-app/app/build/outputs/apk/debug/app-debug.apk MokkaKokpit.apk
+
+      - name: Doğrudan indirilebilir GitHub Release yayınla
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Mokka Kokpit (En Güncel APK)
+          body: |
+            2024 Opel Mokka için en güncel **MokkaKokpit.apk** dosyası aşağıdadır (ZIP açmadan doğrudan indirip kurabilirsiniz).
+
+            Arayüz güncellemeleri GitHub Pages (`https://brn33.github.io/MokkaKokpit/`) üzerinden APK yeniden kurmadan otomatik gelir.
+          files: MokkaKokpit.apk
+          make_latest: "true"
+
+      - name: Actions Artifact yedeği yükle
         uses: actions/upload-artifact@v4
         with:
           name: MokkaKokpit-debug-apk
-          path: android-auto-app/app/build/outputs/apk/debug/app-debug.apk
+          path: MokkaKokpit.apk
           retention-days: 30
+
+  deploy-pages:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Kaynak kodları al
+        uses: actions/checkout@v4
+
+      - name: Node.js 22 kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: GitHub Pages web uygulamasını derle
+        run: |
+          npm install --legacy-peer-deps --no-audit --no-fund
+          VITE_BASE_PATH=/MokkaKokpit/ npm run build
+
+      - name: Pages ayarlarını hazırla
+        uses: actions/configure-pages@v5
+
+      - name: Pages içeriğini yükle
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: GitHub Pages yayınla
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -6,6 +6,9 @@ import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -14,6 +17,7 @@ import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -32,6 +36,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private var pendingGeoOrigin: String? = null
     private var pendingGeoCallback: GeolocationPermissions.Callback? = null
+    private var fellBackToOffline = false
 
     private val locationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
@@ -126,12 +131,44 @@ class MainActivity : AppCompatActivity() {
                     return super.shouldInterceptRequest(view, request)
                 }
 
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?
+                ) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true &&
+                        request.url?.host == LIVE_HOST &&
+                        !fellBackToOffline
+                    ) {
+                        fellBackToOffline = true
+                        view?.loadUrl(OFFLINE_URL)
+                    }
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    errorResponse: WebResourceResponse?
+                ) {
+                    super.onReceivedHttpError(view, request, errorResponse)
+                    val code = errorResponse?.statusCode ?: 200
+                    if (request?.isForMainFrame == true &&
+                        request.url?.host == LIVE_HOST &&
+                        code >= 400 &&
+                        !fellBackToOffline
+                    ) {
+                        fellBackToOffline = true
+                        view?.loadUrl(OFFLINE_URL)
+                    }
+                }
+
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?
                 ): Boolean {
                     val uri = request?.url ?: return false
-                    if (uri.host == ASSET_HOST) return false
+                    if (uri.host == ASSET_HOST || uri.host == LIVE_HOST) return false
 
                     val scheme = uri.scheme.orEmpty()
                     if (scheme == "tel" || scheme == "geo" || scheme == "mailto" || scheme == "https" || scheme == "http") {
@@ -148,7 +185,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         setContentView(webView)
-        webView.loadUrl("https://$ASSET_HOST/index.html")
+        if (isNetworkAvailable()) {
+            webView.loadUrl(LIVE_URL)
+        } else {
+            fellBackToOffline = true
+            webView.loadUrl(OFFLINE_URL)
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -159,6 +201,18 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
+    }
+
+    private fun isNetworkAvailable(): Boolean {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun hasBluetoothConnectPermission(): Boolean {
@@ -176,6 +230,35 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun isNativeAndroid(): Boolean = true
+
+        @JavascriptInterface
+        fun getAppVersion(): String {
+            return try {
+                val info = packageManager.getPackageInfo(packageName, 0)
+                info.versionName ?: "1.3.0"
+            } catch (_: Exception) {
+                "1.3.0"
+            }
+        }
+
+        @JavascriptInterface
+        fun isOfflineFallback(): Boolean = fellBackToOffline
+
+        @JavascriptInterface
+        fun openReleasesPage() {
+            runOnUiThread {
+                try {
+                    startActivity(
+                        Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse(RELEASES_URL)
+                        )
+                    )
+                } catch (_: Exception) {
+                    // Sessiz geç
+                }
+            }
+        }
 
         @JavascriptInterface
         fun hasBluetoothPermission(): Boolean = hasBluetoothConnectPermission()
@@ -294,5 +377,9 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val ASSET_HOST = "appassets.androidplatform.net"
+        private const val OFFLINE_URL = "https://$ASSET_HOST/index.html"
+        private const val LIVE_HOST = "brn33.github.io"
+        private const val LIVE_URL = "https://$LIVE_HOST/MokkaKokpit/"
+        private const val RELEASES_URL = "https://github.com/BRN33/MokkaKokpit/releases/latest"
     }
 }
