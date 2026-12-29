@@ -32,7 +32,8 @@ jobs:
               shutil.rmtree(www_dir)
           os.makedirs(www_dir, exist_ok=True)
           skip = {"sw.js", "registerSW.js"}
-          for root, _, files in os.walk(dist_dir):
+          for root, dirs, files in os.walk(dist_dir):
+              dirs[:] = [d for d in dirs if d != "aistudio"]
               rel = os.path.relpath(root, dist_dir)
               dest = www_dir if rel == "." else os.path.join(www_dir, rel)
               os.makedirs(dest, exist_ok=True)

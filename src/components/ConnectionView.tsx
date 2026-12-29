@@ -1,5 +1,5 @@
-import {Bluetooth, Check, Copy, Download, Smartphone, Upload} from 'lucide-react';
-import React, {useRef, useState} from 'react';
+import {Bluetooth, Check, Copy, Download, Settings, Smartphone, Upload} from 'lucide-react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {ANDROID_AUTO_STARTER_SNIPPET} from '../data/defaults';
 import {MokkaBackupPayload} from '../types';
 import {PWAInstallButton} from './PWAInstallButton';
@@ -7,6 +7,22 @@ import {PWAInstallButton} from './PWAInstallButton';
 interface ConnectionViewProps {
   backupPayload: MokkaBackupPayload;
   onImportBackup: (payload: MokkaBackupPayload) => void;
+}
+
+interface PairedDevice {
+  name: string;
+  address: string;
+  type: number;
+}
+
+interface AndroidBridgeLike {
+  isNativeAndroid: () => boolean;
+  hasBluetoothPermission: () => boolean;
+  requestBluetoothPermission: () => void;
+  isBluetoothEnabled: () => boolean;
+  getPairedDevicesJson: () => string;
+  openBluetoothSettings: () => void;
+  openAndroidAutoSettings: () => void;
 }
 
 interface BluetoothNavigatorLike {
@@ -18,14 +34,22 @@ interface BluetoothNavigatorLike {
   };
 }
 
+function getAndroidBridge(): AndroidBridgeLike | null {
+  if (typeof window === 'undefined') return null;
+  const candidate = (window as unknown as {AndroidBridge?: AndroidBridgeLike}).AndroidBridge;
+  return candidate && typeof candidate.isNativeAndroid === 'function' ? candidate : null;
+}
+
 export const ConnectionView: React.FC<ConnectionViewProps> = ({
   backupPayload,
   onImportBackup,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [nativeBridge] = useState<AndroidBridgeLike | null>(() => getAndroidBridge());
   const [btSupported] = useState(
     () => typeof navigator !== 'undefined' && 'bluetooth' in navigator,
   );
+  const [pairedDevices, setPairedDevices] = useState<PairedDevice[]>([]);
   const [btDeviceName, setBtDeviceName] = useState<string | null>(null);
   const [btError, setBtError] = useState<string | null>(null);
   const [btLoading, setBtLoading] = useState(false);
@@ -35,11 +59,57 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
   const [zipDownloading, setZipDownloading] = useState(false);
   const [zipStatus, setZipStatus] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
 
+  const loadNativePairedDevices = useCallback(() => {
+    if (!nativeBridge) return;
+    setBtError(null);
+    if (!nativeBridge.hasBluetoothPermission()) {
+      nativeBridge.requestBluetoothPermission();
+      return;
+    }
+    try {
+      const raw = nativeBridge.getPairedDevicesJson();
+      const parsed = JSON.parse(raw) as {devices?: PairedDevice[]; error?: string};
+      if (parsed.error === 'PERMISSION_REQUIRED') {
+        nativeBridge.requestBluetoothPermission();
+        return;
+      }
+      if (parsed.error === 'BLUETOOTH_OFF') {
+        setPairedDevices([]);
+        setBtError('Telefonunuzun Bluetooth bağlantısı kapalı. Açıp tekrar deneyin.');
+        return;
+      }
+      if (parsed.error) {
+        setPairedDevices([]);
+        setBtError('Eşleşmiş cihazlar okunamadı. Telefon Bluetooth ayarlarından kontrol edin.');
+        return;
+      }
+      const list = parsed.devices ?? [];
+      setPairedDevices(list);
+      if (list.length === 0) {
+        setBtError('Telefonunuzda henüz eşleşmiş Bluetooth cihazı görünmüyor.');
+      }
+    } catch {
+      setBtError('Bluetooth cihaz listesi okunurken bir hata oluştu.');
+    }
+  }, [nativeBridge]);
+
+  useEffect(() => {
+    if (!nativeBridge) return;
+    const onPermUpdated = () => {
+      if (nativeBridge.hasBluetoothPermission()) {
+        loadNativePairedDevices();
+      } else {
+        setBtError('Yakındaki cihazlar / Bluetooth izni verilmedi. Uygulama ayarlarından izin verin.');
+      }
+    };
+    window.addEventListener('mokka-bt-permission-updated', onPermUpdated);
+    return () => window.removeEventListener('mokka-bt-permission-updated', onPermUpdated);
+  }, [loadNativePairedDevices, nativeBridge]);
+
   const handleDownloadZip = async () => {
     setZipStatus(null);
     setZipDownloading(true);
     try {
-      // Bypass any stale service worker navigation fallback
       const res = await fetch(`/mokka-android-auto-project.zip?v=${Date.now()}`, {
         cache: 'no-store',
         headers: {Accept: 'application/zip, application/octet-stream'},
@@ -49,7 +119,6 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
       }
       const buffer = await res.arrayBuffer();
       const bytes = new Uint8Array(buffer);
-      // Verify real ZIP magic bytes ('P' = 0x50, 'K' = 0x4B)
       if (bytes.length < 1000 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
         throw new Error('INVALID_ZIP');
       }
@@ -63,7 +132,10 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 5000);
       const mb = (buffer.byteLength / (1024 * 1024)).toFixed(1);
-      setZipStatus({type: 'ok', text: `Doğrulandı ve indirildi (${mb} MB). Klasöre çıkartıp MokkaKokpit klasörünü Android Studio ile açın.`});
+      setZipStatus({
+        type: 'ok',
+        text: `Doğrulandı ve indirildi (${mb} MB). Klasöre çıkartıp MokkaKokpit klasörünü Android Studio ile açın.`,
+      });
     } catch {
       setZipStatus({
         type: 'err',
@@ -76,8 +148,16 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
 
   const handleScanBluetooth = async () => {
     setBtError(null);
+
+    // 1. Inside Android APK -> use native Android BluetoothManager
+    if (nativeBridge) {
+      loadNativePairedDevices();
+      return;
+    }
+
+    // 2. Inside Chrome -> use Web Bluetooth API
     if (!btSupported) {
-      setBtError('Bu tarayıcı Web Bluetooth API desteklemiyor. Android Chrome veya masaüstü Chrome kullanın.');
+      setBtError('Bu tarayıcı Web Bluetooth desteklemiyor. Android APK v1.1+ sürümünü veya Android Chrome kullanın.');
       return;
     }
     try {
@@ -85,7 +165,6 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
       const nav = navigator as unknown as BluetoothNavigatorLike;
       const device = await nav.bluetooth!.requestDevice({
         acceptAllDevices: true,
-        // Common BLE ELM327 / OBD-II & generic serial service UUIDs
         optionalServices: [
           '0000fff0-0000-1000-8000-00805f9b34fb',
           '0000ffe0-0000-1000-8000-00805f9b34fb',
@@ -147,6 +226,14 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
     }
   };
 
+  const bluetoothStatusLabel = nativeBridge
+    ? 'Yerel Android Bluetooth aktif'
+    : btSupported
+      ? 'Web Bluetooth destekleniyor'
+      : 'Desteklenmiyor (APK v1.1+ veya Android Chrome gerekir)';
+
+  const bluetoothStatusClass = nativeBridge || btSupported ? 'text-[#22C55E]' : 'text-[#F59E0B]';
+
   return (
     <div className="space-y-6">
       <div>
@@ -158,22 +245,35 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
         </p>
       </div>
 
-      {/* PWA Install + Web Bluetooth */}
+      {/* PWA Install + Bluetooth */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-2 items-stretch">
         <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
           <div>
             <div className="flex items-center gap-2.5 text-[#F5C400]">
               <Smartphone className="h-5 w-5" aria-hidden="true" />
               <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">
-                Telefona Uygulama Olarak Kur (PWA)
+                {nativeBridge ? 'Android Uygulaması Kurulu' : 'Telefona Uygulama Olarak Kur (PWA)'}
               </h2>
             </div>
             <p className="mt-3 text-sm leading-relaxed text-[#CBD2DC]">
-              Bu kokpiti ana ekranınıza kurduğunuzda tarayıcı çubuğu gizlenir, tam ekran yatay/dikey sürüş modunda açılır ve otopark/tünel gibi internet olmayan yerlerde çalışmaya devam eder.
+              {nativeBridge
+                ? 'Mokka Kokpit şu an cihazınızda yerel Android uygulaması (APK) olarak çevrimdışı çalışıyor. Sürüş sırasında ekran açık kalır.'
+                : 'Bu kokpiti ana ekranınıza kurduğunuzda tarayıcı çubuğu gizlenir, tam ekran yatay/dikey sürüş modunda açılır ve otopark/tünel gibi internet olmayan yerlerde çalışmaya devam eder.'}
             </p>
           </div>
-          <div className="mt-6">
-            <PWAInstallButton variant="panel" />
+          <div className="mt-6 flex flex-wrap gap-3">
+            {nativeBridge ? (
+              <button
+                type="button"
+                onClick={() => nativeBridge.openAndroidAutoSettings()}
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#F5C400] px-5 py-3 text-sm font-semibold text-[#0B0D10] hover:bg-[#FFD329] transition-colors cursor-pointer"
+              >
+                <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Android Auto Ayarları</span>
+              </button>
+            ) : (
+              <PWAInstallButton variant="panel" />
+            )}
           </div>
         </div>
 
@@ -182,18 +282,35 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
             <div className="flex items-center gap-2.5 text-[#F5C400]">
               <Bluetooth className="h-5 w-5" aria-hidden="true" />
               <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">
-                Bluetooth / OBD-II Cihaz Tarayıcı
+                Bluetooth / Eşleşmiş Cihazlar
               </h2>
             </div>
             <p className="mt-3 text-sm leading-relaxed text-[#CBD2DC]">
-              Standart ses Bluetooth bağlantısı telefon ayarlarından yapılır. Aracınızın motor/hata verilerine doğrudan erişmek için uyumlu bir BLE (Bluetooth Low Energy) ELM327 OBD-II adaptörü tarayabilirsiniz.
+              {nativeBridge
+                ? 'Telefonunuzla eşleşmiş Bluetooth cihazlarını (Opel Mokka, OBD-II adaptörü vb.) doğrudan buradan görebilirsiniz.'
+                : 'Standart ses Bluetooth bağlantısı telefon ayarlarından yapılır. Aracınızın motor/hata verilerine erişmek için uyumlu bir BLE ELM327 OBD-II adaptörü tarayabilirsiniz.'}
             </p>
             <p className="mt-2 text-xs text-[#9AA4B2]">
-              Tarayıcı desteği: <span className={btSupported ? 'text-[#22C55E]' : 'text-[#F59E0B]'}>{btSupported ? 'Web Bluetooth destekleniyor' : 'Desteklenmiyor (Android Chrome gerekir)'}</span>
+              Bağlantı modu: <span className={bluetoothStatusClass}>{bluetoothStatusLabel}</span>
             </p>
+
+            {pairedDevices.length > 0 && (
+              <ul className="mt-3 divide-y divide-white/[0.06] rounded-xl border border-white/[0.08] bg-[#0B0D10] px-4">
+                {pairedDevices.map((dev) => (
+                  <li key={`${dev.address}-${dev.name}`} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[#F1F3F5] truncate">{dev.name}</p>
+                      <p className="font-mono text-[11px] text-[#9AA4B2]">{dev.address}</p>
+                    </div>
+                    <span className="text-xs text-[#22C55E] whitespace-nowrap">Eşleşmiş</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
             {btDeviceName && (
               <p className="mt-3 rounded-xl border border-[#22C55E]/30 bg-[#22C55E]/10 px-4 py-2.5 text-xs text-[#86EFAC]">
-                Seçilen cihaz: <strong>{btDeviceName}</strong> (CAN verisi okumak için adaptör protokol yapılandırması gerekir).
+                Seçilen cihaz: <strong>{btDeviceName}</strong>
               </p>
             )}
             {btError && (
@@ -202,7 +319,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
               </p>
             )}
           </div>
-          <div className="mt-6">
+          <div className="mt-6 flex flex-wrap gap-3">
             <button
               type="button"
               onClick={() => void handleScanBluetooth()}
@@ -210,20 +327,36 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
               className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.05] px-5 py-3 text-sm font-medium text-white hover:bg-white/[0.1] disabled:opacity-50 transition-colors cursor-pointer"
             >
               <Bluetooth className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{btLoading ? 'Taranıyor...' : 'Bluetooth Cihaz Ara'}</span>
+              <span>
+                {nativeBridge
+                  ? 'Eşleşmiş Cihazları Göster'
+                  : btLoading
+                    ? 'Taranıyor...'
+                    : 'Bluetooth Cihaz Ara'}
+              </span>
             </button>
+            {nativeBridge && (
+              <button
+                type="button"
+                onClick={() => nativeBridge.openBluetoothSettings()}
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-white/10 px-4 py-3 text-sm font-medium text-[#CBD2DC] hover:bg-white/[0.06] hover:text-white transition-colors cursor-pointer"
+              >
+                <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Sistem Bluetooth</span>
+              </button>
+            )}
           </div>
         </div>
       </section>
 
-      {/* Honest Android Auto Technical Guide */}
+      {/* Honest Android Auto Technical Guide & Troubleshooting */}
       <section className="rounded-2xl border border-white/[0.08] bg-[#13171D] p-6 space-y-6">
         <div>
           <h2 className="font-display text-xl font-semibold text-[#F1F3F5]">
-            2024 Opel Mokka Ekranında Nasıl Kullanılır?
+            Android Auto Ekranında Görünmüyorsa Ne Yapmalı?
           </h2>
           <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[#CBD2DC]">
-            Google, sürüş güvenliği nedeniyle tarayıcı/web uygulamalarının doğrudan Android Auto uygulama çekmecesine eklenmesine izin vermez. Özel uygulamanızı Mokka ile birlikte kullanmanın 3 gerçek ve güvenilir yolu vardır:
+            Güncel Android Auto sürümlerinde, <strong>Bilinmeyen kaynaklar</strong> açık olsa bile dosya yöneticisinden kurulan <em>şablon (TEMPLATE)</em> tabanlı uygulamalar Google doğrulayıcısı tarafından gizlenebilir. Sırayla şu kontrolleri yapın:
           </p>
         </div>
 
@@ -231,30 +364,30 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
           <div className="space-y-2">
             <p className="font-mono text-xs text-[#F5C400]">01</p>
             <h3 className="font-display text-base font-semibold text-[#F1F3F5]">
-              Hemen Kullan: Kokpit + Bluetooth Ses
+              Başlatıcıyı Özelleştir
             </h3>
             <p className="text-sm leading-relaxed text-[#9AA4B2]">
-              Telefonunuzu Mokka&apos;nın konsol tutucusuna yerleştirip bu uygulamayı ana ekrandan tam ekran açın. Müzik ve çağrı sesi Bluetooth veya USB-C kablosu üzerinden Mokka hoparlörlerinden akar.
+              Telefonda <strong>Ayarlar → Bağlı Cihazlar → Android Auto → Başlatıcıyı özelleştir</strong> ekranında <strong>Mokka Kokpit</strong> kutusunun işaretli olduğundan emin olun.
             </p>
           </div>
 
           <div className="space-y-2">
             <p className="font-mono text-xs text-[#F5C400]">02</p>
             <h3 className="font-display text-base font-semibold text-[#F1F3F5]">
-              2024 Mokka Kablolu / Kablosuz Eşleştirme
+              Önbelleği Temizle & Yeniden Bağlan
             </h3>
             <p className="text-sm leading-relaxed text-[#9AA4B2]">
-              Mokka Pure Panel&apos;de <strong>Ayarlar → Telefon / Bluetooth → Cihaz Ekle</strong> adımını izleyin veya orta konsoldaki <strong>USB-C portuna</strong> veri kablosu ile bağlayın (ilk kurulumda araç el freni çekili olmalıdır).
+              <strong>Ayarlar → Uygulamalar → Android Auto → Durdurmaya zorla</strong> ve <strong>Önbelleği temizle</strong> yapın. Önce Google Play Store&apos;u açıp ardından Mokka&apos;ya bağlanın.
             </p>
           </div>
 
           <div className="space-y-2">
             <p className="font-mono text-xs text-[#F5C400]">03</p>
             <h3 className="font-display text-base font-semibold text-[#F1F3F5]">
-              Native Android Auto Uygulaması Yapma
+              Kesin Çözüm (İmza Kaynağı)
             </h3>
             <p className="text-sm leading-relaxed text-[#9AA4B2]">
-              Doğrudan Mokka&apos;nın kendi ekranında bir kutucuk olarak görmek isterseniz Android Studio ve <strong>Android for Cars App Library</strong> ile Kotlin uygulaması yazıp Geliştirici Modu&apos;nda (*Bilinmeyen Kaynaklar*) test edebilirsiniz.
+              Android Auto yine gizliyorsa APK&apos;yı <strong>KingInstaller (Shizuku)</strong> üzerinden Play Store kaynaklı gibi kurun veya Google Play Console <strong>Dahili Test</strong> kanalından yükleyin.
             </p>
           </div>
         </div>
@@ -266,7 +399,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
                 Android Auto APK Projesini İndir (.zip)
               </h3>
               <p className="text-xs leading-relaxed text-[#9AA4B2] max-w-2xl">
-                Çevrimdışı Mokka Kokpit arayüzü, Android Auto ekranı (<code className="text-[#CBD2DC]">CarAppService</code>) ve otomatik APK derleme iş akışı (<code className="text-[#CBD2DC]">GitHub Actions</code>) tek pakettedir. İndirdikten sonra <strong>ZIP&apos;i klasöre çıkartın</strong> ve Android Studio ile <strong>MokkaKokpit</strong> klasörünü açın.
+                Yerel Android Bluetooth köprülü v1.1.0 projesi, Android Auto ekranı (<code className="text-[#CBD2DC]">CarAppService</code>) ve otomatik GitHub Actions derleme dosyası tek pakettedir.
               </p>
             </div>
             <button

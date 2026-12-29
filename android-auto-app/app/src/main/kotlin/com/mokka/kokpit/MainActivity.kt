@@ -2,12 +2,16 @@ package com.mokka.kokpit
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -19,6 +23,8 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.IOException
 
 class MainActivity : AppCompatActivity() {
@@ -34,6 +40,16 @@ class MainActivity : AppCompatActivity() {
             pendingGeoCallback?.invoke(pendingGeoOrigin, granted, false)
             pendingGeoOrigin = null
             pendingGeoCallback = null
+        }
+
+    private val bluetoothPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new Event('mokka-bt-permission-updated'));",
+                    null
+                )
+            }
         }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -55,6 +71,8 @@ class MainActivity : AppCompatActivity() {
                 useWideViewPort = true
                 loadWithOverviewMode = true
             }
+
+            addJavascriptInterface(AndroidBridge(), "AndroidBridge")
 
             webChromeClient = object : WebChromeClient() {
                 override fun onGeolocationPermissionsShowPrompt(
@@ -141,6 +159,121 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
+    }
+
+    private fun hasBluetoothConnectPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.BLUETOOTH_CONNECT
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    inner class AndroidBridge {
+
+        @JavascriptInterface
+        fun isNativeAndroid(): Boolean = true
+
+        @JavascriptInterface
+        fun hasBluetoothPermission(): Boolean = hasBluetoothConnectPermission()
+
+        @JavascriptInterface
+        fun requestBluetoothPermission() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runOnUiThread {
+                    bluetoothPermissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.BLUETOOTH_CONNECT,
+                            Manifest.permission.BLUETOOTH_SCAN
+                        )
+                    )
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun isBluetoothEnabled(): Boolean {
+            return try {
+                val manager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+                manager?.adapter?.isEnabled == true
+            } catch (_: SecurityException) {
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        @JavascriptInterface
+        fun getPairedDevicesJson(): String {
+            if (!hasBluetoothConnectPermission()) {
+                return JSONObject().put("error", "PERMISSION_REQUIRED").toString()
+            }
+            return try {
+                val manager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+                val adapter = manager?.adapter
+                    ?: return JSONObject().put("error", "NO_ADAPTER").toString()
+                if (!adapter.isEnabled) {
+                    return JSONObject().put("error", "BLUETOOTH_OFF").toString()
+                }
+                val list = JSONArray()
+                val bonded = adapter.bondedDevices.orEmpty()
+                for (device in bonded) {
+                    val name = try {
+                        device.name ?: "İsimsiz Cihaz"
+                    } catch (_: SecurityException) {
+                        "İsimsiz Cihaz"
+                    }
+                    list.put(
+                        JSONObject()
+                            .put("name", name)
+                            .put("address", device.address ?: "")
+                            .put("type", device.type)
+                    )
+                }
+                JSONObject().put("devices", list).toString()
+            } catch (_: SecurityException) {
+                JSONObject().put("error", "PERMISSION_REQUIRED").toString()
+            } catch (_: Exception) {
+                JSONObject().put("error", "UNKNOWN").toString()
+            }
+        }
+
+        @JavascriptInterface
+        fun openBluetoothSettings() {
+            runOnUiThread {
+                try {
+                    startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                } catch (_: Exception) {
+                    // Cihaz desteklemiyorsa sessiz geç
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openAndroidAutoSettings() {
+            runOnUiThread {
+                try {
+                    val intent = packageManager.getLaunchIntentForPackage(
+                        "com.google.android.projection.gearhead"
+                    )
+                    if (intent != null) {
+                        startActivity(intent)
+                    } else {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_SETTINGS))
+                    }
+                } catch (_: Exception) {
+                    try {
+                        startActivity(Intent(Settings.ACTION_SETTINGS))
+                    } catch (_: Exception) {
+                        // Sessiz geç
+                    }
+                }
+            }
+        }
     }
 
     private fun guessMimeType(path: String): String {
