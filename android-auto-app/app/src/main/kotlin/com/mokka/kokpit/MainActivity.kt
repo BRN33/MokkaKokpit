@@ -56,6 +56,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var pendingGeoOrigin: String? = null
     private var pendingGeoCallback: GeolocationPermissions.Callback? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var telsizManager: NearbyTelsizManager? = null
     private var fellBackToOffline = false
     private var askedInitialBluetooth = false
     private var isImmersive = true
@@ -114,6 +115,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             callback.onReceiveValue(uris)
         }
 
+    private val telsizPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            val state = telsizManager?.getStateJson() ?: JSONObject()
+            emitTelsizEvent(state)
+        }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -131,6 +138,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         } else {
             accelSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
             isLinearAccel = false
+        }
+
+        // İnternetsiz P2P Konvoy Telsizi (Google Nearby Connections)
+        telsizManager = NearbyTelsizManager(this) { payload ->
+            emitTelsizEvent(payload)
         }
 
         // Uygulama açılışında konum ve ardından Bluetooth izinlerini sırayla iste
@@ -341,6 +353,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     override fun onDestroy() {
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
+        telsizManager?.release()
+        telsizManager = null
         ioExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -466,6 +480,20 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
+    private fun emitTelsizEvent(payload: JSONObject) {
+        val safeJson = payload.toString()
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('mokka-telsiz-event',{detail:$safeJson}));",
+                    null
+                )
+            }
+        }
+    }
+
     private fun isAllowedUpdateUrl(rawUrl: String): Boolean {
         return try {
             val uri = Uri.parse(rawUrl)
@@ -528,9 +556,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun getCurrentVersionName(): String {
         return try {
             val info = packageManager.getPackageInfo(packageName, 0)
-            info.versionName ?: "1.7.3"
+            info.versionName ?: "1.8.0"
         } catch (_: Exception) {
-            "1.7.3"
+            "1.8.0"
         }
     }
 
@@ -939,6 +967,51 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 }
             }
         }
+
+        // --- İnternetsiz P2P Konvoy Telsizi (Google Nearby Connections) ---
+
+        @JavascriptInterface
+        fun hasTelsizPermissions(): Boolean = telsizManager?.hasRequiredPermissions() == true
+
+        @JavascriptInterface
+        fun requestTelsizPermissions() {
+            val missing = telsizManager?.getMissingPermissions().orEmpty()
+            if (missing.isEmpty()) {
+                telsizManager?.let { emitTelsizEvent(it.getStateJson()) }
+                return
+            }
+            runOnUiThread {
+                telsizPermissionLauncher.launch(missing.toTypedArray())
+            }
+        }
+
+        @JavascriptInterface
+        fun startTelsiz(channel: String, nickname: String) {
+            runOnUiThread {
+                telsizManager?.start(channel, nickname)
+            }
+        }
+
+        @JavascriptInterface
+        fun stopTelsiz() {
+            runOnUiThread {
+                telsizManager?.stop()
+            }
+        }
+
+        @JavascriptInterface
+        fun startTelsizTalking() {
+            telsizManager?.startTalking()
+        }
+
+        @JavascriptInterface
+        fun stopTelsizTalking() {
+            telsizManager?.stopTalking()
+        }
+
+        @JavascriptInterface
+        fun getTelsizStateJson(): String =
+            telsizManager?.getStateJson()?.toString() ?: "{}"
     }
 
     private fun guessMimeType(path: String): String {

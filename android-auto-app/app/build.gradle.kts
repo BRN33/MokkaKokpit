@@ -11,8 +11,8 @@ android {
         applicationId = "com.mokka.kokpit"
         minSdk = 24
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.7.3"
+        versionCode = 12
+        versionName = "1.8.0"
     }
 
     val releaseKeystorePath = System.getenv("RELEASE_KEYSTORE_PATH")
@@ -79,4 +79,5 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.car.app:app:1.4.0")
+    implementation("com.google.android.gms:play-services-nearby:19.3.0")
 }

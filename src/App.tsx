@@ -12,6 +12,7 @@ import {
   MapPin,
   Maximize2,
   Minimize2,
+  Radio,
   Wrench,
 } from 'lucide-react';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -21,6 +22,7 @@ import {MaintenanceView} from './components/MaintenanceView';
 import {OfflineBanner} from './components/OfflineBanner';
 import {PWAInstallButton} from './components/PWAInstallButton';
 import {RoutesView} from './components/RoutesView';
+import {TelsizView} from './components/TelsizView';
 import {TripsFuelView} from './components/TripsFuelView';
 import {
   DEFAULT_CONTACTS,
@@ -49,6 +51,7 @@ const NAV_ITEMS: {id: TabId; label: string; icon: React.ComponentType<{className
   {id: 'kokpit', label: 'Kokpit', icon: Gauge},
   {id: 'seyir', label: 'Seyir', icon: Fuel},
   {id: 'bakim', label: 'Bakım', icon: Wrench},
+  {id: 'telsiz', label: 'Telsiz', icon: Radio},
   {id: 'rotalar', label: 'Rotalar', icon: MapPin},
   {id: 'baglanti', label: 'Bağlantı', icon: Bluetooth},
 ];
@@ -388,6 +391,7 @@ export default function App() {
               onDeleteItem={(id) => setMaintenance((prev) => prev.filter((m) => m.id !== id))}
             />
           )}
+          {activeTab === 'telsiz' && <TelsizView />}
           {activeTab === 'rotalar' && (
             <RoutesView
               destinations={destinations}
@@ -467,7 +471,7 @@ export default function App() {
           aria-label="Mobil menü"
           className="fixed bottom-0 left-0 right-0 z-40 border-t border-white/[0.08] bg-[#090A0D]/95 backdrop-blur-md pb-safe md:hidden"
         >
-          <div className="grid grid-cols-5 h-[56px]">
+          <div className="grid grid-cols-6 h-[56px]">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -482,7 +486,7 @@ export default function App() {
                   aria-current={active ? 'page' : undefined}
                 >
                   <Icon className="h-5 w-5" aria-hidden="true" />
-                  <span className="text-[11px] font-medium whitespace-nowrap">{item.label}</span>
+                  <span className="text-[10px] font-medium whitespace-nowrap">{item.label}</span>
                 </button>
               );
             })}

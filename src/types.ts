@@ -1,4 +1,4 @@
-export type TabId = 'kokpit' | 'seyir' | 'bakim' | 'rotalar' | 'baglanti';
+export type TabId = 'kokpit' | 'seyir' | 'bakim' | 'telsiz' | 'rotalar' | 'baglanti';
 
 export type PowertrainType = 'benzin' | 'elektrik';
 
