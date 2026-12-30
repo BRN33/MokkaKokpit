@@ -88,7 +88,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
         {/* Editable Vehicle Profile */}
         <form
           onSubmit={handleProfileSave}
-          className="lg:col-span-5 rounded-2xl border border-white/[0.08] bg-[#13171D] p-6 space-y-4"
+          className="lg:col-span-5 rounded-2xl border border-white/[0.08] bg-[#121419] p-6 space-y-4"
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">Araç Bilgileri</h2>
@@ -104,7 +104,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
                 type="text"
                 value={draft.model}
                 onChange={(e) => setDraft({...draft, model: e.target.value})}
-                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white focus:border-[#F5C400] focus:outline-none"
+                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 text-sm text-white focus:border-[#E11D2E] focus:outline-none"
               />
             </label>
             <label className="block space-y-1.5 col-span-2 sm:col-span-1">
@@ -113,7 +113,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
                 type="text"
                 value={draft.trim}
                 onChange={(e) => setDraft({...draft, trim: e.target.value})}
-                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white focus:border-[#F5C400] focus:outline-none"
+                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 text-sm text-white focus:border-[#E11D2E] focus:outline-none"
               />
             </label>
           </div>
@@ -125,7 +125,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
                 type="text"
                 value={draft.plate}
                 onChange={(e) => setDraft({...draft, plate: e.target.value.toUpperCase()})}
-                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 font-mono text-sm text-white focus:border-[#F5C400] focus:outline-none"
+                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 font-mono text-sm text-white focus:border-[#E11D2E] focus:outline-none"
               />
             </label>
             <label className="block space-y-1.5">
@@ -133,7 +133,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
               <select
                 value={draft.powertrain}
                 onChange={(e) => setDraft({...draft, powertrain: e.target.value as PowertrainType})}
-                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white focus:border-[#F5C400] focus:outline-none"
+                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 text-sm text-white focus:border-[#E11D2E] focus:outline-none"
               >
                 <option value="benzin">Benzin (1.2 Turbo)</option>
                 <option value="elektrik">Elektrik (Mokka-e)</option>
@@ -149,7 +149,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
                 inputMode="numeric"
                 value={draft.odometerKm}
                 onChange={(e) => setDraft({...draft, odometerKm: Number(e.target.value)})}
-                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 font-mono text-sm tabular-nums text-white focus:border-[#F5C400] focus:outline-none"
+                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 font-mono text-sm tabular-nums text-white focus:border-[#E11D2E] focus:outline-none"
               />
             </label>
             <label className="block space-y-1.5">
@@ -159,7 +159,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
                 inputMode="numeric"
                 value={draft.speedLimitAlertKmh}
                 onChange={(e) => setDraft({...draft, speedLimitAlertKmh: Number(e.target.value)})}
-                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 font-mono text-sm tabular-nums text-white focus:border-[#F5C400] focus:outline-none"
+                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 font-mono text-sm tabular-nums text-white focus:border-[#E11D2E] focus:outline-none"
               />
             </label>
           </div>
@@ -171,7 +171,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
                 type="text"
                 value={draft.frontTireBar}
                 onChange={(e) => setDraft({...draft, frontTireBar: e.target.value})}
-                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 font-mono text-sm text-white focus:border-[#F5C400] focus:outline-none"
+                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 font-mono text-sm text-white focus:border-[#E11D2E] focus:outline-none"
               />
             </label>
             <label className="block space-y-1.5">
@@ -180,7 +180,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
                 type="text"
                 value={draft.rearTireBar}
                 onChange={(e) => setDraft({...draft, rearTireBar: e.target.value})}
-                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 font-mono text-sm text-white focus:border-[#F5C400] focus:outline-none"
+                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 font-mono text-sm text-white focus:border-[#E11D2E] focus:outline-none"
               />
             </label>
           </div>
@@ -191,13 +191,13 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
               type="text"
               value={draft.color}
               onChange={(e) => setDraft({...draft, color: e.target.value})}
-              className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white focus:border-[#F5C400] focus:outline-none"
+              className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 text-sm text-white focus:border-[#E11D2E] focus:outline-none"
             />
           </label>
 
           <button
             type="submit"
-            className="w-full inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#F5C400] px-5 py-3 text-sm font-semibold text-[#0B0D10] hover:bg-[#FFD329] transition-colors cursor-pointer"
+            className="w-full inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#E11D2E] px-5 py-3 text-sm font-semibold text-white hover:bg-[#F43F4E] transition-colors cursor-pointer"
           >
             <Save className="h-4 w-4" aria-hidden="true" />
             <span>Profili Kaydet</span>
@@ -206,10 +206,10 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
 
         {/* Maintenance Checklist & Add Reminder */}
         <div className="lg:col-span-7 space-y-6">
-          <div className="rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
+          <div className="rounded-2xl border border-white/[0.08] bg-[#121419] p-6">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.06] pb-4">
               <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">Bakım ve Hatırlatıcılar</h2>
-              <div className="flex items-center gap-1 rounded-xl bg-[#0B0D10] p-1">
+              <div className="flex items-center gap-1 rounded-xl bg-[#090A0D] p-1">
                 {([
                   {id: 'all', label: 'Tümü'},
                   {id: 'pending', label: 'Bekleyen'},
@@ -221,7 +221,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
                     onClick={() => setFilter(tab.id)}
                     className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                       filter === tab.id
-                        ? 'bg-[#1D232D] text-[#F5C400]'
+                        ? 'bg-[#181B22] text-[#FF6B78]'
                         : 'text-[#9AA4B2] hover:text-white'
                     }`}
                   >
@@ -272,7 +272,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
                           {remainingKm !== null && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className={`font-mono tabular-nums ${isOverdue ? 'text-[#F87171]' : 'text-[#F5C400]'}`}>
+                              <span className={`font-mono tabular-nums ${isOverdue ? 'text-[#FF6B78]' : 'text-[#E5E7EB]'}`}>
                                 {remainingKm >= 0
                                   ? `${remainingKm.toLocaleString('tr-TR')} km kaldı`
                                   : `${Math.abs(remainingKm).toLocaleString('tr-TR')} km geçti`}
@@ -310,7 +310,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
 
           <form
             onSubmit={handleAddReminder}
-            className="rounded-2xl border border-white/[0.08] bg-[#13171D] p-6 space-y-4"
+            className="rounded-2xl border border-white/[0.08] bg-[#121419] p-6 space-y-4"
           >
             <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">Yeni Hatırlatıcı Ekle</h2>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -322,7 +322,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
                   placeholder="Örn: Kışlık lastik değişimi"
-                  className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#F5C400] focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#E11D2E] focus:outline-none"
                 />
               </label>
               <label className="block space-y-1.5">
@@ -330,7 +330,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
                 <select
                   value={newCategory}
                   onChange={(e) => setNewCategory(e.target.value as MaintenanceCategory)}
-                  className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white focus:border-[#F5C400] focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 text-sm text-white focus:border-[#E11D2E] focus:outline-none"
                 >
                   <option value="periyodik">Periyodik Bakım</option>
                   <option value="lastik">Lastik</option>
@@ -344,7 +344,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
                   type="date"
                   value={newDueDate}
                   onChange={(e) => setNewDueDate(e.target.value)}
-                  className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white focus:border-[#F5C400] focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 text-sm text-white focus:border-[#E11D2E] focus:outline-none"
                 />
               </label>
               <label className="block space-y-1.5">
@@ -355,7 +355,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
                   value={newIntervalKm}
                   onChange={(e) => setNewIntervalKm(e.target.value)}
                   placeholder="15000"
-                  className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 font-mono text-sm tabular-nums text-white focus:border-[#F5C400] focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 font-mono text-sm tabular-nums text-white focus:border-[#E11D2E] focus:outline-none"
                 />
               </label>
               <label className="block space-y-1.5">
@@ -365,7 +365,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
                   value={newNotes}
                   onChange={(e) => setNewNotes(e.target.value)}
                   placeholder="Kısa detay"
-                  className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#F5C400] focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#E11D2E] focus:outline-none"
                 />
               </label>
             </div>

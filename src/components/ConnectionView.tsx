@@ -1,12 +1,16 @@
-import {Bluetooth, Check, Copy, Download, Settings, Smartphone, Upload} from 'lucide-react';
+import {Activity, Bluetooth, Check, Copy, Download, Settings, Smartphone, Upload} from 'lucide-react';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {ANDROID_AUTO_STARTER_SNIPPET} from '../data/defaults';
+import {DeviceTelemetry} from '../hooks/useDeviceTelemetry';
+import {GpsSnapshot, headingToTurkish} from '../hooks/useGpsTelemetry';
 import {MokkaBackupPayload} from '../types';
 import {PWAInstallButton} from './PWAInstallButton';
 
 interface ConnectionViewProps {
   backupPayload: MokkaBackupPayload;
   onImportBackup: (payload: MokkaBackupPayload) => void;
+  deviceTelemetry: DeviceTelemetry;
+  gps: GpsSnapshot;
 }
 
 interface PairedDevice {
@@ -45,6 +49,8 @@ function getAndroidBridge(): AndroidBridgeLike | null {
 export const ConnectionView: React.FC<ConnectionViewProps> = ({
   backupPayload,
   onImportBackup,
+  deviceTelemetry,
+  gps,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [nativeBridge] = useState<AndroidBridgeLike | null>(() => getAndroidBridge());
@@ -247,11 +253,77 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
         </p>
       </div>
 
+      {/* Real Live Vehicle & Device Sensors */}
+      <section className="rounded-2xl border border-white/[0.08] bg-[#121419] p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 text-[#E11D2E]">
+            <Activity className="h-5 w-5" aria-hidden="true" />
+            <h2 className="font-display text-lg font-semibold text-white">
+              Canlı Araç ve Cihaz Verileri
+            </h2>
+          </div>
+          <span className="text-xs text-[#9CA3AF]">{deviceTelemetry.sourceLabel}</span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="rounded-xl border border-white/[0.06] bg-[#181B22] p-3.5">
+            <span className="text-xs text-[#9CA3AF]">Telefon Pili</span>
+            <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-white">
+              {deviceTelemetry.batteryPct !== null ? `%${deviceTelemetry.batteryPct}` : '—'}
+            </p>
+            <span className="text-[11px] text-[#9CA3AF]">
+              {deviceTelemetry.isCharging === true
+                ? 'Şarjda'
+                : deviceTelemetry.isCharging === false
+                  ? 'Pilde'
+                  : 'Okunamıyor'}
+            </span>
+          </div>
+
+          <div className="rounded-xl border border-white/[0.06] bg-[#181B22] p-3.5">
+            <span className="text-xs text-[#9CA3AF]">Anlık İvme (G)</span>
+            <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-white">
+              {deviceTelemetry.accelG !== null ? `${deviceTelemetry.accelG.toFixed(2)} G` : '—'}
+            </p>
+            <span className="text-[11px] text-[#9CA3AF]">Hareket sensörü</span>
+          </div>
+
+          <div className="rounded-xl border border-white/[0.06] bg-[#181B22] p-3.5">
+            <span className="text-xs text-[#9CA3AF]">Eşleşmiş Bluetooth</span>
+            <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-white">
+              {deviceTelemetry.pairedBluetoothCount !== null
+                ? deviceTelemetry.pairedBluetoothCount
+                : pairedDevices.length > 0
+                  ? pairedDevices.length
+                  : '—'}
+            </p>
+            <span className="text-[11px] text-[#9CA3AF]">Kayıtlı cihaz</span>
+          </div>
+
+          <div className="rounded-xl border border-white/[0.06] bg-[#181B22] p-3.5">
+            <span className="text-xs text-[#9CA3AF]">GPS Konum / Yön</span>
+            <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-white">
+              {gps.altitudeM !== null ? `${gps.altitudeM} m` : '—'}
+            </p>
+            <span className="text-[11px] text-[#9CA3AF]">
+              {gps.headingDeg !== null
+                ? `${headingToTurkish(gps.headingDeg)} ${gps.headingDeg}°`
+                : 'GPS bekleniyor'}
+              {gps.accuracyM !== null ? ` · ±${gps.accuracyM} m` : ''}
+            </span>
+          </div>
+        </div>
+
+        <p className="text-xs leading-relaxed text-[#9CA3AF]">
+          Not: Motor devri (RPM), soğutma suyu sıcaklığı ve gerçek yakıt deposu yüzdesi standart Android Auto üzerinden araçtan alınamaz; bu veriler için araca takılan bir <strong>ELM327 Bluetooth OBD-II adaptörü</strong> gerekir.
+        </p>
+      </section>
+
       {/* PWA Install + Bluetooth */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-2 items-stretch">
-        <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
+        <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#121419] p-6">
           <div>
-            <div className="flex items-center gap-2.5 text-[#F5C400]">
+            <div className="flex items-center gap-2.5 text-[#E11D2E]">
               <Smartphone className="h-5 w-5" aria-hidden="true" />
               <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">
                 {nativeBridge ? 'Android Uygulaması Kurulu' : 'Telefona Uygulama Olarak Kur (PWA)'}
@@ -269,7 +341,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
                 <button
                   type="button"
                   onClick={() => nativeBridge.openAndroidAutoSettings()}
-                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#F5C400] px-5 py-3 text-sm font-semibold text-[#0B0D10] hover:bg-[#FFD329] transition-colors cursor-pointer"
+                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#E11D2E] px-5 py-3 text-sm font-semibold text-white hover:bg-[#F43F4E] transition-colors cursor-pointer"
                 >
                   <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>Android Auto Ayarları</span>
@@ -291,9 +363,9 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
+        <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#121419] p-6">
           <div>
-            <div className="flex items-center gap-2.5 text-[#F5C400]">
+            <div className="flex items-center gap-2.5 text-[#E11D2E]">
               <Bluetooth className="h-5 w-5" aria-hidden="true" />
               <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">
                 Bluetooth / Eşleşmiş Cihazlar
@@ -309,7 +381,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
             </p>
 
             {pairedDevices.length > 0 && (
-              <ul className="mt-3 divide-y divide-white/[0.06] rounded-xl border border-white/[0.08] bg-[#0B0D10] px-4">
+              <ul className="mt-3 divide-y divide-white/[0.06] rounded-xl border border-white/[0.08] bg-[#090A0D] px-4">
                 {pairedDevices.map((dev) => (
                   <li key={`${dev.address}-${dev.name}`} className="py-2.5 flex items-center justify-between gap-3">
                     <div className="min-w-0">
@@ -364,7 +436,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
       </section>
 
       {/* Honest Android Auto Technical Guide & Troubleshooting */}
-      <section className="rounded-2xl border border-white/[0.08] bg-[#13171D] p-6 space-y-6">
+      <section className="rounded-2xl border border-white/[0.08] bg-[#121419] p-6 space-y-6">
         <div>
           <h2 className="font-display text-xl font-semibold text-[#F1F3F5]">
             Android Auto Ekranında Görünmüyorsa Ne Yapmalı?
@@ -376,7 +448,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
 
         <div className="grid grid-cols-1 gap-6 md:grid-cols-3 border-t border-white/[0.06] pt-6">
           <div className="space-y-2">
-            <p className="font-mono text-xs text-[#F5C400]">01</p>
+            <p className="font-mono text-xs text-[#FF6B78]">01</p>
             <h3 className="font-display text-base font-semibold text-[#F1F3F5]">
               Başlatıcıyı Özelleştir
             </h3>
@@ -386,7 +458,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
           </div>
 
           <div className="space-y-2">
-            <p className="font-mono text-xs text-[#F5C400]">02</p>
+            <p className="font-mono text-xs text-[#FF6B78]">02</p>
             <h3 className="font-display text-base font-semibold text-[#F1F3F5]">
               Önbelleği Temizle & Yeniden Bağlan
             </h3>
@@ -396,7 +468,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
           </div>
 
           <div className="space-y-2">
-            <p className="font-mono text-xs text-[#F5C400]">03</p>
+            <p className="font-mono text-xs text-[#FF6B78]">03</p>
             <h3 className="font-display text-base font-semibold text-[#F1F3F5]">
               Kesin Çözüm (İmza Kaynağı)
             </h3>
@@ -406,21 +478,21 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
           </div>
         </div>
 
-        <div className="rounded-xl border border-[#F5C400]/30 bg-[#181D25] p-5 space-y-3">
+        <div className="rounded-xl border border-[#E11D2E]/35 bg-[#181B22] p-5 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <h3 className="font-display text-base font-semibold text-[#F1F3F5]">
                 Android Auto APK Projesini İndir (.zip)
               </h3>
               <p className="text-xs leading-relaxed text-[#9AA4B2] max-w-2xl">
-                v1.5.0 paketi; Android Auto üzerinde canlı GPS hız kadranı (<code className="text-[#CBD2DC]">Oynat</code> ile başlar), pusula, sefer mesafesi, canlı GitHub Pages arayüzü ve yerel Bluetooth köprüsünü içerir.
+                v1.6.0 paketi; siyah-kırmızı GS tema ve ikonları, 7 inç tam ekran uyumu, açılışta otomatik konum izni, canlı hız kadranı, sensör köprüsü ve çevrimdışı yedeği içerir.
               </p>
             </div>
             <button
               type="button"
               onClick={() => void handleDownloadZip()}
               disabled={zipDownloading}
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#F5C400] px-5 py-3 text-sm font-semibold text-[#0B0D10] hover:bg-[#FFD329] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#E11D2E] px-5 py-3 text-sm font-semibold text-white hover:bg-[#F43F4E] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{zipDownloading ? 'Doğrulanıyor...' : 'APK Projesini İndir'}</span>
@@ -433,7 +505,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
           )}
         </div>
 
-        <div className="rounded-xl border border-white/[0.08] bg-[#0B0D10] overflow-hidden">
+        <div className="rounded-xl border border-white/[0.08] bg-[#090A0D] overflow-hidden">
           <div className="flex items-center justify-between gap-4 border-b border-white/[0.06] px-4 py-2.5">
             <span className="font-mono text-xs text-[#9AA4B2]">AndroidManifest.xml (Başlangıç Şablonu)</span>
             <button
@@ -452,14 +524,14 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
       </section>
 
       {/* Backup & Restore */}
-      <section className="rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
+      <section className="rounded-2xl border border-white/[0.08] bg-[#121419] p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">Veri Yedekleme (JSON)</h2>
             <p className="mt-1 text-sm text-[#9AA4B2]">
               Tüm kayıtlarınız yalnızca bu cihazda saklanır. Telefon değiştirirken dışa aktarıp geri yükleyebilirsiniz.
             </p>
-            {backupMsg && <p className="mt-2 text-xs font-medium text-[#F5C400]">{backupMsg}</p>}
+            {backupMsg && <p className="mt-2 text-xs font-medium text-[#FF6B78]">{backupMsg}</p>}
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <button

@@ -65,7 +65,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
     <div className="space-y-6">
       {/* Header Split Banner */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
-        <div className="lg:col-span-7 flex flex-col justify-center rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
+        <div className="lg:col-span-7 flex flex-col justify-center rounded-2xl border border-white/[0.08] bg-[#121419] p-6">
           <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#F1F3F5]">
             Kayıtlı Rotalar ve Hızlı Arama
           </h1>
@@ -73,7 +73,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
             Sık gittiğiniz adresleri tek dokunuşla Google Haritalar veya Waze üzerinden başlatın; acil durum ve servis numaralarını büyük tuş hedefleriyle elinizin altında tutun.
           </p>
         </div>
-        <div className="lg:col-span-5 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#13171D] min-h-[160px]">
+        <div className="lg:col-span-5 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#121419] min-h-[160px]">
           {!imgFailed && (
             <img
               src={MOKKA_IMAGES.routeNight}
@@ -83,7 +83,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
               className="absolute inset-0 h-full w-full object-cover"
             />
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0B0D10]/85 via-[#0B0D10]/25 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#090A0D]/85 via-[#090A0D]/25 to-transparent" />
           <p className="absolute bottom-4 left-5 right-5 text-xs font-medium text-[#F1F3F5]">
             Tek dokunuşla navigasyona aktarılır · Çevrimdışı kaydedilir
           </p>
@@ -93,7 +93,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
         {/* Saved Destinations */}
         <div className="lg:col-span-7 space-y-6">
-          <div className="rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
+          <div className="rounded-2xl border border-white/[0.08] bg-[#121419] p-6">
             <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">Kayıtlı Hedefler</h2>
             <ul className="mt-4 divide-y divide-white/[0.06]">
               {destinations.map((dest) => {
@@ -115,7 +115,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                         href={gmapsUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#F5C400] px-3.5 py-2 text-xs font-semibold text-[#0B0D10] hover:bg-[#FFD329] transition-colors whitespace-nowrap"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#E11D2E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#F43F4E] transition-colors whitespace-nowrap"
                       >
                         <Navigation className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Google</span>
@@ -150,7 +150,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                 value={destName}
                 onChange={(e) => setDestName(e.target.value)}
                 placeholder="Hedef adı (örn: Ev)"
-                className="sm:col-span-4 min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#F5C400] focus:outline-none"
+                className="sm:col-span-4 min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#E11D2E] focus:outline-none"
               />
               <input
                 type="text"
@@ -158,12 +158,12 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                 value={destAddress}
                 onChange={(e) => setDestAddress(e.target.value)}
                 placeholder="Adres veya semt"
-                className="sm:col-span-4 min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#F5C400] focus:outline-none"
+                className="sm:col-span-4 min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#E11D2E] focus:outline-none"
               />
               <select
                 value={destCategory}
                 onChange={(e) => setDestCategory(e.target.value as SavedDestination['category'])}
-                className="sm:col-span-2 min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-2 text-sm text-white focus:border-[#F5C400] focus:outline-none"
+                className="sm:col-span-2 min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-2 text-sm text-white focus:border-[#E11D2E] focus:outline-none"
               >
                 <option value="ev">Ev</option>
                 <option value="is">İş</option>
@@ -182,13 +182,13 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
         </div>
 
         {/* Quick Dial Contacts */}
-        <div className="lg:col-span-5 rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
+        <div className="lg:col-span-5 rounded-2xl border border-white/[0.08] bg-[#121419] p-6">
           <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">Hızlı Arama Kişileri</h2>
           <ul className="mt-4 space-y-3">
             {contacts.map((contact) => (
               <li
                 key={contact.id}
-                className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#181D25] p-3.5"
+                className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#181B22] p-3.5"
               >
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-[#F1F3F5] truncate">{contact.name}</p>
@@ -226,7 +226,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
               value={contactName}
               onChange={(e) => setContactName(e.target.value)}
               placeholder="Kişi veya servis adı"
-              className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#F5C400] focus:outline-none"
+              className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#E11D2E] focus:outline-none"
             />
             <div className="grid grid-cols-2 gap-3">
               <input
@@ -234,7 +234,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                 value={contactRole}
                 onChange={(e) => setContactRole(e.target.value)}
                 placeholder="Not (örn: Sigorta)"
-                className="min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#F5C400] focus:outline-none"
+                className="min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#E11D2E] focus:outline-none"
               />
               <input
                 type="tel"
@@ -242,7 +242,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                 value={contactPhone}
                 onChange={(e) => setContactPhone(e.target.value)}
                 placeholder="05XX..."
-                className="min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 font-mono text-sm text-white placeholder:text-[#6B7686] focus:border-[#F5C400] focus:outline-none"
+                className="min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 font-mono text-sm text-white placeholder:text-[#6B7686] focus:border-[#E11D2E] focus:outline-none"
               />
             </div>
             <button

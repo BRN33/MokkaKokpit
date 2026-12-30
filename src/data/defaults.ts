@@ -9,7 +9,7 @@ import {
 const BASE_URL = import.meta.env.BASE_URL;
 
 export const MOKKA_IMAGES = {
-  heroStudio: `${BASE_URL}src/assets/images/mokka_hero_studio_1798197882643.jpg`,
+  heroStudio: `${BASE_URL}src/assets/images/mokka_black_red_gs_1798611728357.jpg`,
   purePanel: `${BASE_URL}src/assets/images/mokka_pure_panel_1798197883864.jpg`,
   routeNight: `${BASE_URL}src/assets/images/mokka_route_night_1798197884084.jpg`,
 } as const;
@@ -19,7 +19,7 @@ export const DEFAULT_PROFILE: VehicleProfile = {
   trim: 'GS 1.2 Turbo EAT8',
   powertrain: 'benzin',
   plate: 'Plaka Giriniz',
-  color: 'Karbon Gri / Siyah Tavan',
+  color: 'Siyah / Kırmızı Çıtalı (GS)',
   odometerKm: 18420,
   frontTireBar: '2.4',
   rearTireBar: '2.2',

@@ -23,8 +23,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({variant = 'he
 
   const buttonClasses =
     variant === 'header'
-      ? 'inline-flex items-center gap-2 rounded-lg bg-[#F5C400] px-4 py-2 text-xs font-semibold text-[#0B0D10] hover:bg-[#FFD329] transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]'
-      : 'inline-flex items-center justify-center gap-2 rounded-xl bg-[#F5C400] px-5 py-3 text-sm font-semibold text-[#0B0D10] hover:bg-[#FFD329] transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[48px]';
+      ? 'inline-flex items-center gap-2 rounded-lg bg-[#E11D2E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F43F4E] transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]'
+      : 'inline-flex items-center justify-center gap-2 rounded-xl bg-[#E11D2E] px-5 py-3 text-sm font-semibold text-white hover:bg-[#F43F4E] transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[48px]';
 
   if (isInstallable) {
     return (

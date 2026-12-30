@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="obsidian">#0B0D10</color>
-    <color name="surface">#13171D</color>
-    <color name="volt_yellow">#F5C400</color>
+    <color name="obsidian">#090A0D</color>
+    <color name="surface">#121419</color>
+    <color name="volt_yellow">#E11D2E</color>
+    <color name="gs_red">#E11D2E</color>
 </resources>

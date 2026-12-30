@@ -154,6 +154,15 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         }
 
         sessionToken = mediaSession.sessionToken
+
+        // Konum izni zaten verilmişse Android Auto bağlantısında canlı GPS otomatik başlasın
+        if (ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            handler.post { startLiveTracking() }
+        }
     }
 
     override fun onDestroy() {
@@ -348,16 +357,16 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         val cy = h / 2f
         val radius = 148f
         val isOverLimit = speedKmh > SPEED_LIMIT_KMH
-        val accentColor = if (isOverLimit) Color.parseColor("#EF4444") else Color.parseColor("#F5C400")
+        val accentColor = if (isOverLimit) Color.parseColor("#FF3B4E") else Color.parseColor("#E11D2E")
 
-        canvas.drawColor(Color.parseColor("#0B0D10"))
+        canvas.drawColor(Color.parseColor("#090A0D"))
 
         val arcBounds = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
         val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 20f
             strokeCap = Paint.Cap.ROUND
-            color = Color.parseColor("#232934")
+            color = Color.parseColor("#1E222B")
         }
         canvas.drawArc(arcBounds, 140f, 260f, false, trackPaint)
 
@@ -374,7 +383,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         }
 
         val speedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (isOverLimit) Color.parseColor("#FCA5A5") else Color.parseColor("#F1F3F5")
+            color = if (isOverLimit) Color.parseColor("#FF6B78") else Color.parseColor("#F4F5F7")
             textSize = 104f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
@@ -382,7 +391,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         canvas.drawText(speedKmh.toString(), cx, cy + 20f, speedPaint)
 
         val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#9AA4B2")
+            color = Color.parseColor("#9CA3AF")
             textSize = 22f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
@@ -390,7 +399,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         canvas.drawText("km/sa", cx, cy + 58f, unitPaint)
 
         val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentColor
+            color = if (isOverLimit) Color.parseColor("#FF6B78") else Color.parseColor("#E5E7EB")
             textSize = 21f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
@@ -398,7 +407,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         canvas.drawText("$distText · $headingLabel", cx, cy + 114f, metaPaint)
 
         val timePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#CBD2DC")
+            color = Color.parseColor("#9CA3AF")
             textSize = 19f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)

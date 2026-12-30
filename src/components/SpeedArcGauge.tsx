@@ -5,6 +5,7 @@ interface SpeedArcGaugeProps {
   maxScale?: number;
   speedLimitKmh: number;
   mode: 'idle' | 'live' | 'demo';
+  compact?: boolean;
 }
 
 export const SpeedArcGauge: React.FC<SpeedArcGaugeProps> = ({
@@ -12,6 +13,7 @@ export const SpeedArcGauge: React.FC<SpeedArcGaugeProps> = ({
   maxScale = 200,
   speedLimitKmh,
   mode,
+  compact = false,
 }) => {
   const size = 280;
   const cx = size / 2;
@@ -36,7 +38,6 @@ export const SpeedArcGauge: React.FC<SpeedArcGaugeProps> = ({
     return `M ${start.x} ${start.y} A ${r} ${r} 0 ${largeArcFlag} 0 ${end.x} ${end.y}`;
   };
 
-  // Convert standard SVG coordinates (0 deg at top)
   const startCompass = startAngle + 90;
   const endCompass = startCompass + sweepAngle;
   const activeEndCompass = startCompass + sweepAngle * Math.max(0.001, ratio);
@@ -53,11 +54,11 @@ export const SpeedArcGauge: React.FC<SpeedArcGaugeProps> = ({
     <div className="relative flex flex-col items-center justify-center select-none">
       <svg
         viewBox={`0 0 ${size} ${size}`}
-        className="w-full max-w-[260px] sm:max-w-[280px] h-auto"
+        className={`w-full h-auto ${compact ? 'max-w-[205px]' : 'max-w-[240px] sm:max-w-[270px]'}`}
         role="img"
         aria-label={`Hız göstergesi: ${speedKmh} kilometre/saat`}
       >
-        {/* Outer Subtle Bezel Track */}
+        {/* Outer Subtle Bezel Ring */}
         <path
           d={trackPath}
           fill="none"
@@ -66,13 +67,13 @@ export const SpeedArcGauge: React.FC<SpeedArcGaugeProps> = ({
           strokeLinecap="round"
         />
 
-        {/* Active Speed Arc */}
+        {/* Active GS Red Speed Arc */}
         {clamped > 0 && (
           <path
             d={activePath}
             fill="none"
-            stroke={isOverLimit ? '#EF4444' : '#F5C400'}
-            strokeWidth="12"
+            stroke={isOverLimit ? '#FF3B4E' : '#E11D2E'}
+            strokeWidth="13"
             strokeLinecap="round"
             style={{transition: 'stroke-dashoffset 180ms ease-out, stroke 180ms ease-out'}}
           />
@@ -95,7 +96,7 @@ export const SpeedArcGauge: React.FC<SpeedArcGaugeProps> = ({
                 y2={outer.y}
                 stroke={
                   isLimitZone
-                    ? 'rgba(239,68,68,0.6)'
+                    ? 'rgba(225,29,46,0.75)'
                     : isMajor
                       ? 'rgba(255,255,255,0.55)'
                       : 'rgba(255,255,255,0.2)'
@@ -107,7 +108,7 @@ export const SpeedArcGauge: React.FC<SpeedArcGaugeProps> = ({
                 <text
                   x={labelPos.x}
                   y={labelPos.y}
-                  fill="rgba(255,255,255,0.45)"
+                  fill="rgba(255,255,255,0.48)"
                   fontSize="10"
                   fontFamily="JetBrains Mono, monospace"
                   textAnchor="middle"
@@ -124,8 +125,8 @@ export const SpeedArcGauge: React.FC<SpeedArcGaugeProps> = ({
         <text
           x={cx}
           y={cy - 6}
-          fill={isOverLimit ? '#FCA5A5' : '#F1F3F5'}
-          fontSize="64"
+          fill={isOverLimit ? '#FCA5A5' : '#FFFFFF'}
+          fontSize="66"
           fontWeight="600"
           fontFamily="JetBrains Mono, monospace"
           textAnchor="middle"
@@ -137,7 +138,7 @@ export const SpeedArcGauge: React.FC<SpeedArcGaugeProps> = ({
         <text
           x={cx}
           y={cy + 38}
-          fill="#9AA4B2"
+          fill="#9CA3AF"
           fontSize="13"
           fontWeight="500"
           fontFamily="DM Sans, sans-serif"
@@ -148,9 +149,9 @@ export const SpeedArcGauge: React.FC<SpeedArcGaugeProps> = ({
         <text
           x={cx}
           y={cy + 84}
-          fill={isOverLimit ? '#F87171' : mode === 'live' ? '#22C55E' : '#F5C400'}
+          fill={isOverLimit ? '#FF6B78' : mode === 'live' ? '#22C55E' : '#E11D2E'}
           fontSize="12"
-          fontWeight="500"
+          fontWeight="600"
           fontFamily="DM Sans, sans-serif"
           textAnchor="middle"
         >

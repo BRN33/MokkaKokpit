@@ -5,10 +5,16 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -27,16 +33,26 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import kotlin.math.abs
+import kotlin.math.sqrt
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private lateinit var webView: WebView
     private var pendingGeoOrigin: String? = null
     private var pendingGeoCallback: GeolocationPermissions.Callback? = null
     private var fellBackToOffline = false
+    private var sensorManager: SensorManager? = null
+    private var accelSensor: Sensor? = null
+    private var isLinearAccel = false
+    @Volatile
+    private var latestAccelG: Double = -1.0
 
     private val locationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
@@ -45,7 +61,12 @@ class MainActivity : AppCompatActivity() {
             pendingGeoCallback?.invoke(pendingGeoOrigin, granted, false)
             pendingGeoOrigin = null
             pendingGeoCallback = null
+            if (!askedInitialBluetooth) {
+                requestBluetoothPermissionsIfMissing()
+            }
         }
+
+    private var askedInitialBluetooth = false
 
     private val bluetoothPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -61,8 +82,23 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Sürüş sırasında ekranı açık tut
+        // Sürüş sırasında ekranı açık tut ve 7 inç tam ekran uyumu
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        applyImmersiveMode()
+
+        // Gerçek ivme sensörü (varsa yerçekimsiz lineer ivme, yoksa ivmeölçer)
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val linear = sensorManager?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+        if (linear != null) {
+            accelSensor = linear
+            isLinearAccel = true
+        } else {
+            accelSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            isLinearAccel = false
+        }
+
+        // Uygulama açılışında konum (+ Android 12+ Bluetooth) izinlerini otomatik iste
+        requestInitialPermissions()
 
         webView = WebView(this).apply {
             setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.obsidian))
@@ -203,6 +239,88 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    override fun onResume() {
+        super.onResume()
+        applyImmersiveMode()
+        accelSensor?.let {
+            sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+        }
+    }
+
+    override fun onPause() {
+        sensorManager?.unregisterListener(this)
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyImmersiveMode()
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        val v = event?.values ?: return
+        if (v.size < 3) return
+        val magMs2 = sqrt((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).toDouble())
+        val g = if (isLinearAccel) magMs2 / 9.81 else abs(magMs2 - 9.81) / 9.81
+        latestAccelG = ((g * 100.0).toInt()) / 100.0
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+        // Gereksiz
+    }
+
+    private fun applyImmersiveMode() {
+        try {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } catch (_: Exception) {
+            // Eski sürümlerde sessiz geç
+        }
+    }
+
+    private fun requestInitialPermissions() {
+        val missing = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            missing.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            missing.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+        if (missing.isNotEmpty()) {
+            locationPermissionLauncher.launch(missing.toTypedArray())
+        } else {
+            requestBluetoothPermissionsIfMissing()
+        }
+    }
+
+    private fun requestBluetoothPermissionsIfMissing() {
+        if (askedInitialBluetooth) return
+        askedInitialBluetooth = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val btMissing = mutableListOf<String>()
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                btMissing.add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                btMissing.add(Manifest.permission.BLUETOOTH_SCAN)
+            }
+            if (btMissing.isNotEmpty()) {
+                bluetoothPermissionLauncher.launch(btMissing.toTypedArray())
+            }
+        }
+    }
+
     private fun isNetworkAvailable(): Boolean {
         return try {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -235,10 +353,50 @@ class MainActivity : AppCompatActivity() {
         fun getAppVersion(): String {
             return try {
                 val info = packageManager.getPackageInfo(packageName, 0)
-                info.versionName ?: "1.3.0"
+                info.versionName ?: "1.6.0"
             } catch (_: Exception) {
-                "1.3.0"
+                "1.6.0"
             }
+        }
+
+        @JavascriptInterface
+        fun getDeviceTelemetryJson(): String {
+            val obj = JSONObject()
+            try {
+                val batteryIntent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                if (batteryIntent != null) {
+                    val level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                    val scale = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                    if (level >= 0 && scale > 0) {
+                        obj.put("batteryPct", ((level * 100f) / scale).toInt())
+                    }
+                    val status = batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                    val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                        status == BatteryManager.BATTERY_STATUS_FULL
+                    obj.put("isCharging", charging)
+                }
+            } catch (_: Exception) {
+                // Pil bilgisi okunamadı
+            }
+
+            if (latestAccelG >= 0.0) {
+                obj.put("accelG", latestAccelG)
+            }
+
+            try {
+                if (hasBluetoothConnectPermission()) {
+                    val manager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+                    val adapter = manager?.adapter
+                    if (adapter != null && adapter.isEnabled) {
+                        obj.put("pairedBtCount", adapter.bondedDevices?.size ?: 0)
+                    }
+                }
+            } catch (_: SecurityException) {
+                // İzin yok
+            } catch (_: Exception) {
+                // Sessiz geç
+            }
+            return obj.toString()
         }
 
         @JavascriptInterface

@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  BatteryCharging,
   Car,
   LocateFixed,
   MapPin,
@@ -12,8 +13,9 @@ import {
   Sun,
   Trash2,
 } from 'lucide-react';
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {MOKKA_IMAGES} from '../data/defaults';
+import {DeviceTelemetry} from '../hooks/useDeviceTelemetry';
 import {GpsSnapshot, headingToTurkish} from '../hooks/useGpsTelemetry';
 import {FuelLog, MaintenanceItem, ParkedSpot, TabId, VehicleProfile} from '../types';
 import {SpeedArcGauge} from './SpeedArcGauge';
@@ -23,6 +25,7 @@ interface CockpitViewProps {
   parkedSpot: ParkedSpot | null;
   fuelLogs: FuelLog[];
   maintenance: MaintenanceItem[];
+  deviceTelemetry: DeviceTelemetry;
   gps: GpsSnapshot & {
     startLive: () => void;
     startDemo: () => void;
@@ -64,6 +67,7 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
   parkedSpot,
   fuelLogs,
   maintenance,
+  deviceTelemetry,
   gps,
   wakeLock,
   onSaveParkedSpot,
@@ -75,11 +79,35 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
   const [showParkForm, setShowParkForm] = useState(false);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [panelImgFailed, setPanelImgFailed] = useState(false);
+  const autoGpsTriedRef = useRef(false);
 
   useEffect(() => {
     const t = window.setInterval(() => setClock(new Date()), 1000);
     return () => window.clearInterval(t);
   }, []);
+
+  // Automatically request / start live GPS when cockpit opens
+  useEffect(() => {
+    if (autoGpsTriedRef.current || gps.mode !== 'idle') return;
+    autoGpsTriedRef.current = true;
+    const isNativeAndroid = Boolean(
+      (window as unknown as {AndroidBridge?: {isNativeAndroid?: () => boolean}}).AndroidBridge?.isNativeAndroid?.(),
+    );
+    if (isNativeAndroid) {
+      gps.startLive();
+      return;
+    }
+    if ('permissions' in navigator && typeof navigator.permissions.query === 'function') {
+      navigator.permissions
+        .query({name: 'geolocation'})
+        .then((res) => {
+          if (res.state === 'granted') {
+            gps.startLive();
+          }
+        })
+        .catch(() => {});
+    }
+  }, [gps]);
 
   const avgConsumption = useMemo(() => computeAvgConsumption(fuelLogs), [fuelLogs]);
   const unitLabel = profile.powertrain === 'elektrik' ? 'kWh/100 km' : 'L/100 km';
@@ -94,7 +122,13 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
         remainingKm: (m.lastDoneKm ?? 0) + (m.intervalKm ?? 0) - profile.odometerKm,
       }))
       .sort((a, b) => a.remainingKm - b.remainingKm);
-    if (withKm.length > 0) return {title: withKm[0].item.title, meta: `${withKm[0].remainingKm.toLocaleString('tr-TR')} km kaldı`, overdue: withKm[0].remainingKm < 0};
+    if (withKm.length > 0) {
+      return {
+        title: withKm[0].item.title,
+        meta: `${withKm[0].remainingKm.toLocaleString('tr-TR')} km kaldı`,
+        overdue: withKm[0].remainingKm < 0,
+      };
+    }
     const withDate = active
       .filter((m) => m.dueDate)
       .sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? ''));
@@ -112,79 +146,53 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
   const timeStr = clock.toLocaleTimeString('tr-TR', {hour: '2-digit', minute: '2-digit'});
   const dateStr = clock.toLocaleDateString('tr-TR', {weekday: 'long', day: 'numeric', month: 'long'});
 
-  const parkedDirectionsUrl = parkedSpot?.lat !== null && parkedSpot?.lng !== null && parkedSpot
-    ? `https://www.google.com/maps/dir/?api=1&destination=${parkedSpot.lat},${parkedSpot.lng}&travelmode=walking`
-    : null;
+  const parkedDirectionsUrl =
+    parkedSpot?.lat !== null && parkedSpot?.lng !== null && parkedSpot
+      ? `https://www.google.com/maps/dir/?api=1&destination=${parkedSpot.lat},${parkedSpot.lng}&travelmode=walking`
+      : null;
 
   const quickActions = [
-    {
-      label: 'Google Haritalar',
-      sub: 'Navigasyonu başlat',
-      href: 'https://www.google.com/maps',
-      icon: Navigation,
-      external: true,
-    },
-    {
-      label: 'Waze',
-      sub: 'Trafik ve rota',
-      href: 'https://waze.com/ul',
-      icon: MapPin,
-      external: true,
-    },
-    {
-      label: 'Spotify',
-      sub: 'Müzik ve podcast',
-      href: 'https://open.spotify.com',
-      icon: Music2,
-      external: true,
-    },
-    {
-      label: 'YouTube Music',
-      sub: 'Çalma listeleri',
-      href: 'https://music.youtube.com',
-      icon: Play,
-      external: true,
-    },
-    {
-      label: 'Opel Yol Yardım',
-      sub: '444 67 35 · 7/24',
-      href: 'tel:4446735',
-      icon: Phone,
-      external: false,
-    },
-    {
-      label: 'Acil Çağrı',
-      sub: '112 tek numara',
-      href: 'tel:112',
-      icon: Car,
-      external: false,
-    },
+    {label: 'Google Haritalar', sub: 'Navigasyonu başlat', href: 'https://www.google.com/maps', icon: Navigation, external: true},
+    {label: 'Waze', sub: 'Trafik ve rota', href: 'https://waze.com/ul', icon: MapPin, external: true},
+    {label: 'Spotify', sub: 'Müzik ve podcast', href: 'https://open.spotify.com', icon: Music2, external: true},
+    {label: 'YouTube Music', sub: 'Çalma listeleri', href: 'https://music.youtube.com', icon: Play, external: true},
+    {label: 'Opel Yol Yardım', sub: '444 67 35 · 7/24', href: 'tel:4446735', icon: Phone, external: false},
+    {label: 'Acil Çağrı', sub: '112 tek numara', href: 'tel:112', icon: Car, external: false},
   ];
 
   return (
-    <div className="space-y-6">
-      {/* Primary Pure Panel Dual-Screen Hero Split */}
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
-        {/* Left Display: Speedometer & Live Drive Telemetry */}
-        <div className="lg:col-span-7 flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
-          <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-white/[0.06] pb-4">
+    <div className="space-y-5">
+      {/* Primary Pure Panel Dual-Screen Split — tuned for 7-inch landscape & desktop */}
+      <section className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-stretch">
+        {/* Left Display: Speedometer & Live Telemetry */}
+        <div className="lg:col-span-7 flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#121419] p-5 sm:p-6">
+          <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-white/[0.06] pb-3.5">
             <div>
-              <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#F1F3F5]">
+              <h1 className="font-display text-xl sm:text-3xl font-semibold tracking-tight text-white">
                 Pure Panel Sürüş Ekranı
               </h1>
-              <p className="mt-1 text-sm text-[#9AA4B2] capitalize">
+              <p className="mt-0.5 text-xs sm:text-sm text-[#9CA3AF] capitalize">
                 {dateStr}
                 <span className="mx-2 text-white/25" aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums text-[#CBD2DC]">{timeStr}</span>
+                <span className="font-mono tabular-nums text-[#E5E7EB]">{timeStr}</span>
+                {deviceTelemetry.batteryPct !== null && (
+                  <>
+                    <span className="mx-2 text-white/25" aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums text-[#E5E7EB]">
+                      Pil %{deviceTelemetry.batteryPct}
+                      {deviceTelemetry.isCharging ? ' (Şarjda)' : ''}
+                    </span>
+                  </>
+                )}
               </p>
             </div>
             <button
               type="button"
               onClick={() => void wakeLock.toggle()}
-              className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
+              className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
                 wakeLock.active
-                  ? 'border-[#F5C400]/50 bg-[#F5C400]/15 text-[#F5C400]'
-                  : 'border-white/10 bg-white/[0.03] text-[#CBD2DC] hover:bg-white/[0.08]'
+                  ? 'border-[#E11D2E]/60 bg-[#E11D2E]/15 text-[#FF6B78]'
+                  : 'border-white/10 bg-white/[0.03] text-[#D1D5DB] hover:bg-white/[0.08]'
               }`}
               aria-pressed={wakeLock.active}
             >
@@ -193,8 +201,8 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-12 items-center gap-6 py-4">
-            <div className="md:col-span-7 flex justify-center">
+          <div className="grid grid-cols-1 sm:grid-cols-12 items-center gap-5 py-3">
+            <div className="sm:col-span-7 flex justify-center">
               <SpeedArcGauge
                 speedKmh={gps.speedKmh}
                 speedLimitKmh={profile.speedLimitAlertKmh}
@@ -202,31 +210,45 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
               />
             </div>
 
-            <div className="md:col-span-5 grid grid-cols-2 md:grid-cols-1 gap-4">
-              <div className="border-b border-white/[0.06] pb-3">
-                <span className="text-xs text-[#9AA4B2]">Sefer Mesafesi</span>
-                <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-[#F1F3F5]">
-                  {gps.tripDistanceKm.toFixed(2)} <span className="text-xs font-normal text-[#9AA4B2]">km</span>
+            <div className="sm:col-span-5 grid grid-cols-2 sm:grid-cols-1 gap-3.5">
+              <div className="border-b border-white/[0.06] pb-2.5">
+                <span className="text-xs text-[#9CA3AF]">Sefer Mesafesi</span>
+                <p className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-white">
+                  {gps.tripDistanceKm.toFixed(2)} <span className="text-xs font-normal text-[#9CA3AF]">km</span>
                 </p>
               </div>
-              <div className="border-b border-white/[0.06] pb-3">
-                <span className="text-xs text-[#9AA4B2]">Sürüş Süresi</span>
-                <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-[#F1F3F5]">
+              <div className="border-b border-white/[0.06] pb-2.5">
+                <span className="text-xs text-[#9CA3AF]">Sürüş Süresi</span>
+                <p className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-white">
                   {formatDuration(gps.tripSeconds)}
                 </p>
               </div>
-              <div className="grid grid-cols-2 gap-3 pt-1 col-span-2 md:col-span-1">
+              <div className="grid grid-cols-2 gap-3 pt-0.5 col-span-2 sm:col-span-1">
                 <div>
-                  <span className="text-xs text-[#9AA4B2]">Maksimum</span>
-                  <p className="mt-0.5 font-mono text-lg font-medium tabular-nums text-[#CBD2DC]">
-                    {gps.maxSpeedKmh} <span className="text-xs text-[#9AA4B2]">km/sa</span>
+                  <span className="text-xs text-[#9CA3AF]">Maksimum</span>
+                  <p className="mt-0.5 font-mono text-lg font-medium tabular-nums text-[#E5E7EB]">
+                    {gps.maxSpeedKmh} <span className="text-[11px] text-[#9CA3AF]">km/sa</span>
                   </p>
                 </div>
                 <div>
-                  <span className="text-xs text-[#9AA4B2]">Pusula</span>
-                  <p className="mt-0.5 font-mono text-lg font-medium tabular-nums text-[#CBD2DC]">
+                  <span className="text-xs text-[#9CA3AF]">Pusula</span>
+                  <p className="mt-0.5 font-mono text-lg font-medium tabular-nums text-[#E5E7EB]">
                     {headingToTurkish(gps.headingDeg)}
                     {gps.headingDeg !== null ? ` ${gps.headingDeg}°` : ''}
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3 col-span-2 sm:col-span-1 border-t border-white/[0.06] pt-2.5">
+                <div>
+                  <span className="text-xs text-[#9CA3AF]">Rakım</span>
+                  <p className="mt-0.5 font-mono text-sm font-medium tabular-nums text-[#D1D5DB]">
+                    {gps.altitudeM !== null ? `${gps.altitudeM} m` : '—'}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-xs text-[#9CA3AF]">GPS Hassasiyet</span>
+                  <p className="mt-0.5 font-mono text-sm font-medium tabular-nums text-[#D1D5DB]">
+                    {gps.accuracyM !== null ? `±${gps.accuracyM} m` : '—'}
                   </p>
                 </div>
               </div>
@@ -234,26 +256,26 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
           </div>
 
           {(gps.error || wakeLock.error) && (
-            <p role="alert" className="mb-3 rounded-xl border border-[#EF4444]/30 bg-[#EF4444]/10 px-4 py-2.5 text-xs text-[#FCA5A5]">
+            <p role="alert" className="mb-3 rounded-xl border border-[#E11D2E]/40 bg-[#E11D2E]/10 px-4 py-2 text-xs text-[#FCA5A5]">
               {gps.error ?? wakeLock.error}
             </p>
           )}
 
-          <div className="flex flex-wrap items-center gap-3 border-t border-white/[0.06] pt-4">
+          <div className="flex flex-wrap items-center gap-2.5 border-t border-white/[0.06] pt-3.5">
             {gps.mode === 'live' ? (
               <button
                 type="button"
                 onClick={gps.stopAll}
-                className="inline-flex min-h-[48px] flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-[#EF4444] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#DC2626] transition-colors whitespace-nowrap cursor-pointer"
+                className="inline-flex min-h-[46px] flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-white/10 px-5 py-2.5 text-sm font-semibold text-white hover:bg-white/15 transition-colors whitespace-nowrap cursor-pointer"
               >
-                <Square className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <Square className="h-4 w-4 shrink-0 text-[#E11D2E]" aria-hidden="true" />
                 <span>GPS Durdur</span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={gps.startLive}
-                className="inline-flex min-h-[48px] flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-[#F5C400] px-5 py-2.5 text-sm font-semibold text-[#0B0D10] hover:bg-[#FFD329] transition-colors whitespace-nowrap cursor-pointer"
+                className="inline-flex min-h-[46px] flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-[#E11D2E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#F43F4E] transition-colors whitespace-nowrap cursor-pointer"
               >
                 <LocateFixed className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>GPS Başlat</span>
@@ -263,15 +285,15 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
             <button
               type="button"
               onClick={gps.mode === 'demo' ? gps.stopAll : gps.startDemo}
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2.5 text-sm font-medium text-[#F1F3F5] hover:bg-white/[0.09] transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2.5 text-sm font-medium text-[#F4F5F7] hover:bg-white/[0.09] transition-colors whitespace-nowrap cursor-pointer"
             >
-              <span>{gps.mode === 'demo' ? 'Önizlemeyi Durdur' : 'Önizleme Simülasyonu'}</span>
+              <span>{gps.mode === 'demo' ? 'Önizlemeyi Durdur' : 'Önizleme'}</span>
             </button>
 
             <button
               type="button"
               onClick={gps.resetTrip}
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-sm font-medium text-[#9AA4B2] hover:text-white hover:bg-white/[0.05] transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-sm font-medium text-[#9CA3AF] hover:text-white hover:bg-white/[0.05] transition-colors whitespace-nowrap cursor-pointer"
             >
               <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>Sıfırla</span>
@@ -279,49 +301,49 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
           </div>
         </div>
 
-        {/* Right Display: 2024 Opel Mokka Hero Card */}
-        <div className="lg:col-span-5 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#13171D] flex flex-col justify-end min-h-[320px]">
+        {/* Right Display: Black & Red GS 2024 Opel Mokka Hero Card */}
+        <div className="lg:col-span-5 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#121419] flex flex-col justify-end min-h-[280px]">
           {!heroImgFailed ? (
             <img
               src={MOKKA_IMAGES.heroStudio}
-              alt="2024 Opel Mokka stüdyo görünümü"
+              alt="2024 Opel Mokka GS siyah ve kırmızı çıtalı stüdyo görünümü"
               referrerPolicy="no-referrer"
               onError={() => setHeroImgFailed(true)}
               className="absolute inset-0 h-full w-full object-cover object-center"
             />
           ) : (
-            <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-[#181D25] to-[#0B0D10]">
-              <Car className="h-20 w-20 text-[#F5C400]/40" aria-hidden="true" />
+            <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-[#1A1D24] to-[#090A0D]">
+              <Car className="h-20 w-20 text-[#E11D2E]/40" aria-hidden="true" />
             </div>
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0B0D10] via-[#0B0D10]/55 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#090A0D] via-[#090A0D]/55 to-transparent" />
 
-          <div className="relative p-6">
-            <p className="text-xs font-medium text-[#F5C400]">
+          <div className="relative p-5 sm:p-6">
+            <p className="text-xs font-medium text-[#FF6B78]">
               {profile.plate}
               <span className="mx-2 text-white/30" aria-hidden="true">·</span>
-              <span className="text-[#CBD2DC]">{profile.powertrain === 'elektrik' ? 'Elektrik' : 'Benzin'}</span>
+              <span className="text-[#E5E7EB]">{profile.powertrain === 'elektrik' ? 'Elektrik' : 'Benzin'}</span>
             </p>
             <h2 className="mt-1 font-display text-2xl sm:text-3xl font-semibold tracking-tight text-white">
               {profile.model}
             </h2>
-            <p className="mt-0.5 text-sm text-[#CBD2DC]">
+            <p className="mt-0.5 text-sm text-[#D1D5DB]">
               {profile.trim}
               <span className="mx-2 text-white/30" aria-hidden="true">·</span>
               <span>{profile.color}</span>
             </p>
 
-            <div className="mt-5 flex flex-wrap items-end justify-between gap-4 border-t border-white/15 pt-4">
+            <div className="mt-4 flex flex-wrap items-end justify-between gap-4 border-t border-white/15 pt-3.5">
               <div>
-                <span className="text-xs text-[#9AA4B2]">Güncel Kilometre</span>
+                <span className="text-xs text-[#9CA3AF]">Güncel Kilometre</span>
                 <p className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-white">
-                  {profile.odometerKm.toLocaleString('tr-TR')} <span className="text-xs font-normal text-[#9AA4B2]">km</span>
+                  {profile.odometerKm.toLocaleString('tr-TR')} <span className="text-xs font-normal text-[#9CA3AF]">km</span>
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate('bakim')}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-white/10 px-4 py-2 text-sm font-medium text-white backdrop-blur-sm hover:bg-white/20 transition-colors whitespace-nowrap cursor-pointer"
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-white/10 px-4 py-2 text-sm font-medium text-white backdrop-blur-sm hover:bg-white/20 transition-colors whitespace-nowrap cursor-pointer"
               >
                 <span>Araç Profili</span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -334,16 +356,16 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
       {/* 4-Column Vehicle Status & Parking Strip */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {/* Park Spot */}
-        <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#13171D] p-5">
+        <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#121419] p-5">
           <div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[#9AA4B2]">Park Konumu</span>
+              <span className="text-xs font-medium text-[#9CA3AF]">Park Konumu</span>
               {parkedSpot && (
                 <button
                   type="button"
                   onClick={onClearParkedSpot}
                   aria-label="Park kaydını sil"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#9AA4B2] hover:bg-white/5 hover:text-[#FCA5A5] cursor-pointer"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#9CA3AF] hover:bg-white/5 hover:text-[#FCA5A5] cursor-pointer"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
@@ -351,10 +373,10 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
             </div>
             {parkedSpot ? (
               <>
-                <p className="mt-2 font-display text-lg font-semibold text-[#F1F3F5]">
+                <p className="mt-2 font-display text-lg font-semibold text-white">
                   {parkedSpot.note || 'GPS Konumu Kaydedildi'}
                 </p>
-                <p className="mt-1 font-mono text-xs tabular-nums text-[#9AA4B2]">
+                <p className="mt-1 font-mono text-xs tabular-nums text-[#9CA3AF]">
                   {new Date(parkedSpot.savedAt).toLocaleString('tr-TR', {
                     day: '2-digit',
                     month: 'short',
@@ -364,7 +386,7 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
                 </p>
               </>
             ) : (
-              <p className="mt-2 text-sm text-[#CBD2DC]">
+              <p className="mt-2 text-sm text-[#D1D5DB]">
                 Aracınızı park ettiğiniz yeri tek dokunuşla kaydedin.
               </p>
             )}
@@ -386,19 +408,19 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
                   value={parkNote}
                   onChange={(e) => setParkNote(e.target.value)}
                   placeholder="Örn: B1 Katı, A-14"
-                  className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#0B0D10] px-3 py-2 text-xs text-white placeholder:text-[#6B7686] focus:border-[#F5C400] focus:outline-none"
+                  className="w-full min-h-[40px] rounded-lg border border-white/15 bg-[#090A0D] px-3 py-2 text-xs text-white placeholder:text-[#6B7280] focus:border-[#E11D2E] focus:outline-none"
                 />
                 <div className="flex gap-2">
                   <button
                     type="submit"
-                    className="flex-1 min-h-[40px] rounded-lg bg-[#F5C400] px-3 py-1.5 text-xs font-semibold text-[#0B0D10] cursor-pointer"
+                    className="flex-1 min-h-[40px] rounded-lg bg-[#E11D2E] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
                   >
                     Kaydet
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowParkForm(false)}
-                    className="min-h-[40px] rounded-lg border border-white/10 px-3 py-1.5 text-xs text-[#CBD2DC] cursor-pointer"
+                    className="min-h-[40px] rounded-lg border border-white/10 px-3 py-1.5 text-xs text-[#D1D5DB] cursor-pointer"
                   >
                     İptal
                   </button>
@@ -418,7 +440,7 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
                     href={parkedDirectionsUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#F5C400] px-3 py-2 text-xs font-semibold text-[#0B0D10] hover:bg-[#FFD329] transition-colors whitespace-nowrap"
+                    className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#E11D2E] px-3 py-2 text-xs font-semibold text-white hover:bg-[#F43F4E] transition-colors whitespace-nowrap"
                   >
                     Aracıma Git
                   </a>
@@ -432,15 +454,15 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('bakim')}
-          className="text-left flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#13171D] p-5 hover:border-white/20 transition-colors cursor-pointer"
+          className="text-left flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#121419] p-5 hover:border-white/20 transition-colors cursor-pointer"
         >
           <div>
-            <span className="text-xs font-medium text-[#9AA4B2]">Sonraki Bakım</span>
-            <p className="mt-2 font-display text-lg font-semibold text-[#F1F3F5] line-clamp-2">
+            <span className="text-xs font-medium text-[#9CA3AF]">Sonraki Bakım</span>
+            <p className="mt-2 font-display text-lg font-semibold text-white line-clamp-2">
               {nextMaintenance ? nextMaintenance.title : 'Bekleyen bakım yok'}
             </p>
           </div>
-          <p className={`mt-4 font-mono text-sm font-medium tabular-nums ${nextMaintenance?.overdue ? 'text-[#F87171]' : 'text-[#F5C400]'}`}>
+          <p className={`mt-4 font-mono text-sm font-medium tabular-nums ${nextMaintenance?.overdue ? 'text-[#FF6B78]' : 'text-[#E11D2E]'}`}>
             {nextMaintenance ? nextMaintenance.meta : 'Takvimi görüntüle →'}
           </p>
         </button>
@@ -449,57 +471,62 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('seyir')}
-          className="text-left flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#13171D] p-5 hover:border-white/20 transition-colors cursor-pointer"
+          className="text-left flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#121419] p-5 hover:border-white/20 transition-colors cursor-pointer"
         >
           <div>
-            <span className="text-xs font-medium text-[#9AA4B2]">
+            <span className="text-xs font-medium text-[#9CA3AF]">
               {profile.powertrain === 'elektrik' ? 'Ortalama Tüketim (Şarj)' : 'Ortalama Yakıt Tüketimi'}
             </span>
-            <p className="mt-2 font-mono text-3xl font-semibold tabular-nums text-[#F1F3F5]">
+            <p className="mt-2 font-mono text-3xl font-semibold tabular-nums text-white">
               {avgConsumption !== null ? avgConsumption.toFixed(1) : '—'}
-              <span className="ml-1.5 text-xs font-normal text-[#9AA4B2]">{unitLabel}</span>
+              <span className="ml-1.5 text-xs font-normal text-[#9CA3AF]">{unitLabel}</span>
             </p>
           </div>
-          <p className="mt-4 text-xs text-[#9AA4B2]">
+          <p className="mt-4 text-xs text-[#9CA3AF]">
             {fuelLogs.length} kayıt üzerinden hesaplandı
           </p>
         </button>
 
-        {/* Tire Pressure Reference */}
+        {/* Real Sensor / Tire Reference */}
         <button
           type="button"
-          onClick={() => onNavigate('bakim')}
-          className="text-left flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#13171D] p-5 hover:border-white/20 transition-colors cursor-pointer"
+          onClick={() => onNavigate('baglanti')}
+          className="text-left flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#121419] p-5 hover:border-white/20 transition-colors cursor-pointer"
         >
           <div>
-            <span className="text-xs font-medium text-[#9AA4B2]">Lastik Basınç Referansı</span>
-            <div className="mt-2 flex items-baseline gap-4 font-mono tabular-nums">
+            <span className="text-xs font-medium text-[#9CA3AF]">Lastik Ref. & Cihaz Durumu</span>
+            <div className="mt-2 flex items-baseline gap-3 font-mono tabular-nums">
               <div>
-                <span className="text-xs text-[#9AA4B2]">Ön </span>
-                <span className="text-2xl font-semibold text-[#F1F3F5]">{profile.frontTireBar}</span>
+                <span className="text-xs text-[#9CA3AF]">Ön </span>
+                <span className="text-2xl font-semibold text-white">{profile.frontTireBar}</span>
               </div>
               <div>
-                <span className="text-xs text-[#9AA4B2]">Arka </span>
-                <span className="text-2xl font-semibold text-[#F1F3F5]">{profile.rearTireBar}</span>
+                <span className="text-xs text-[#9CA3AF]">Arka </span>
+                <span className="text-2xl font-semibold text-white">{profile.rearTireBar}</span>
               </div>
-              <span className="text-xs text-[#9AA4B2]">bar</span>
+              <span className="text-xs text-[#9CA3AF]">bar</span>
             </div>
           </div>
-          <p className="mt-4 text-xs text-[#9AA4B2]">
-            Kayıtlı soğuk lastik referans değeri
+          <p className="mt-4 flex items-center gap-1.5 text-xs text-[#9CA3AF]">
+            <BatteryCharging className="h-3.5 w-3.5 text-[#E11D2E]" aria-hidden="true" />
+            <span>
+              {deviceTelemetry.accelG !== null
+                ? `İvme: ${deviceTelemetry.accelG.toFixed(2)} G`
+                : 'Canlı sensörleri gör →'}
+            </span>
           </p>
         </button>
       </section>
 
       {/* Large Touch-Friendly Quick Actions */}
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
-        <div className="lg:col-span-8 rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
+      <section className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-stretch">
+        <div className="lg:col-span-8 rounded-2xl border border-white/[0.08] bg-[#121419] p-5 sm:p-6">
           <div className="flex items-baseline justify-between gap-4">
-            <h2 className="font-display text-xl font-semibold text-[#F1F3F5]">Hızlı Sürüş Kısayolları</h2>
+            <h2 className="font-display text-xl font-semibold text-white">Hızlı Sürüş Kısayolları</h2>
             <button
               type="button"
               onClick={() => onNavigate('rotalar')}
-              className="text-xs font-medium text-[#F5C400] hover:underline whitespace-nowrap cursor-pointer min-h-[36px]"
+              className="text-xs font-medium text-[#FF6B78] hover:underline whitespace-nowrap cursor-pointer min-h-[36px]"
             >
               Tüm Rotalar
             </button>
@@ -513,12 +540,12 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
                   href={action.href}
                   target={action.external ? '_blank' : undefined}
                   rel={action.external ? 'noreferrer' : undefined}
-                  className="flex min-h-[76px] flex-col justify-between rounded-xl border border-white/[0.07] bg-[#181D25] p-4 hover:border-[#F5C400]/50 hover:bg-[#1D232D] transition-colors"
+                  className="flex min-h-[72px] flex-col justify-between rounded-xl border border-white/[0.07] bg-[#181B22] p-4 hover:border-[#E11D2E]/50 hover:bg-[#1E222B] transition-colors"
                 >
-                  <Icon className="h-5 w-5 text-[#F5C400]" aria-hidden="true" />
-                  <div className="mt-3">
-                    <p className="text-sm font-semibold text-[#F1F3F5] truncate">{action.label}</p>
-                    <p className="text-xs text-[#9AA4B2] truncate">{action.sub}</p>
+                  <Icon className="h-5 w-5 text-[#E11D2E]" aria-hidden="true" />
+                  <div className="mt-2.5">
+                    <p className="text-sm font-semibold text-white truncate">{action.label}</p>
+                    <p className="text-xs text-[#9CA3AF] truncate">{action.sub}</p>
                   </div>
                 </a>
               );
@@ -526,11 +553,11 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
           </div>
         </div>
 
-        {/* Android Auto Connection Promo Card */}
+        {/* Connection Hub Card */}
         <button
           type="button"
           onClick={() => onNavigate('baglanti')}
-          className="lg:col-span-4 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#13171D] p-6 text-left flex flex-col justify-end min-h-[220px] group cursor-pointer"
+          className="lg:col-span-4 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#121419] p-6 text-left flex flex-col justify-end min-h-[200px] group cursor-pointer"
         >
           {!panelImgFailed && (
             <img
@@ -541,15 +568,15 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
               className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
             />
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0B0D10] via-[#0B0D10]/70 to-[#0B0D10]/20" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#090A0D] via-[#090A0D]/72 to-[#090A0D]/20" />
           <div className="relative">
             <h3 className="font-display text-xl font-semibold text-white">
-              Android Auto & Bluetooth Rehberi
+              Araç Verileri & Bağlantı
             </h3>
-            <p className="mt-1.5 text-sm text-[#CBD2DC]">
-              Kablo, Bluetooth ve özel uygulama kurulum adımlarını inceleyin.
+            <p className="mt-1.5 text-sm text-[#D1D5DB]">
+              Bluetooth, canlı sensörler ve 7 inç ekran ayarlarını açın.
             </p>
-            <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-[#F5C400]">
+            <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-[#FF6B78]">
               Bağlantı Merkezini Aç
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </span>

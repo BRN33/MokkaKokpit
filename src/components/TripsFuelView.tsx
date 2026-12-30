@@ -130,28 +130,28 @@ export const TripsFuelView: React.FC<TripsFuelViewProps> = ({
 
       {/* KPI Summary Row */}
       <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div className="rounded-2xl border border-white/[0.08] bg-[#13171D] p-5">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#121419] p-5">
           <span className="text-xs text-[#9AA4B2]">Ortalama Tüketim</span>
-          <p className="mt-2 font-mono text-2xl sm:text-3xl font-semibold tabular-nums text-[#F5C400]">
+          <p className="mt-2 font-mono text-2xl sm:text-3xl font-semibold tabular-nums text-[#FF6B78]">
             {stats.avgConsumption !== null ? stats.avgConsumption.toFixed(1) : '—'}
           </p>
           <span className="text-xs text-[#9AA4B2]">{avgUnit}</span>
         </div>
-        <div className="rounded-2xl border border-white/[0.08] bg-[#13171D] p-5">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#121419] p-5">
           <span className="text-xs text-[#9AA4B2]">Km Başı Maliyet</span>
           <p className="mt-2 font-mono text-2xl sm:text-3xl font-semibold tabular-nums text-[#F1F3F5]">
             {stats.costPerKm !== null ? stats.costPerKm.toFixed(2) : '—'}
           </p>
           <span className="text-xs text-[#9AA4B2]">TL / km</span>
         </div>
-        <div className="rounded-2xl border border-white/[0.08] bg-[#13171D] p-5">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#121419] p-5">
           <span className="text-xs text-[#9AA4B2]">Toplam Harcama</span>
           <p className="mt-2 font-mono text-2xl sm:text-3xl font-semibold tabular-nums text-[#F1F3F5]">
             {stats.totalSpent.toLocaleString('tr-TR', {maximumFractionDigits: 0})}
           </p>
           <span className="text-xs text-[#9AA4B2]">TL · {logs.length} kayıt</span>
         </div>
-        <div className="rounded-2xl border border-white/[0.08] bg-[#13171D] p-5">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#121419] p-5">
           <span className="text-xs text-[#9AA4B2]">Takip Edilen Mesafe</span>
           <p className="mt-2 font-mono text-2xl sm:text-3xl font-semibold tabular-nums text-[#F1F3F5]">
             {stats.trackedKm.toLocaleString('tr-TR')}
@@ -164,7 +164,7 @@ export const TripsFuelView: React.FC<TripsFuelViewProps> = ({
         {/* Add Entry Form */}
         <form
           onSubmit={handleSubmit}
-          className="lg:col-span-4 rounded-2xl border border-white/[0.08] bg-[#13171D] p-6 space-y-4"
+          className="lg:col-span-4 rounded-2xl border border-white/[0.08] bg-[#121419] p-6 space-y-4"
         >
           <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">
             {isElectric ? 'Yeni Şarj Kaydı' : 'Yeni Yakıt Kaydı'}
@@ -177,7 +177,7 @@ export const TripsFuelView: React.FC<TripsFuelViewProps> = ({
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 required
-                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white focus:border-[#F5C400] focus:outline-none"
+                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 text-sm text-white focus:border-[#E11D2E] focus:outline-none"
               />
             </label>
             <label className="block space-y-1.5">
@@ -190,7 +190,7 @@ export const TripsFuelView: React.FC<TripsFuelViewProps> = ({
                 required
                 min="1"
                 placeholder="18500"
-                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 font-mono text-sm tabular-nums text-white focus:border-[#F5C400] focus:outline-none"
+                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 font-mono text-sm tabular-nums text-white focus:border-[#E11D2E] focus:outline-none"
               />
             </label>
           </div>
@@ -206,7 +206,7 @@ export const TripsFuelView: React.FC<TripsFuelViewProps> = ({
                 required
                 min="0.1"
                 placeholder={isElectric ? '42.5' : '35.0'}
-                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 font-mono text-sm tabular-nums text-white focus:border-[#F5C400] focus:outline-none"
+                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 font-mono text-sm tabular-nums text-white focus:border-[#E11D2E] focus:outline-none"
               />
             </label>
             <label className="block space-y-1.5">
@@ -220,7 +220,7 @@ export const TripsFuelView: React.FC<TripsFuelViewProps> = ({
                 required
                 min="0"
                 placeholder="1650"
-                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 font-mono text-sm tabular-nums text-white focus:border-[#F5C400] focus:outline-none"
+                className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 font-mono text-sm tabular-nums text-white focus:border-[#E11D2E] focus:outline-none"
               />
             </label>
           </div>
@@ -231,7 +231,7 @@ export const TripsFuelView: React.FC<TripsFuelViewProps> = ({
               value={station}
               onChange={(e) => setStation(e.target.value)}
               placeholder={isElectric ? 'Örn: Trugo / ZES' : 'Örn: OPET Beşiktaş'}
-              className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0B0D10] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#F5C400] focus:outline-none"
+              className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090A0D] px-3 text-sm text-white placeholder:text-[#6B7686] focus:border-[#E11D2E] focus:outline-none"
             />
           </label>
           <label className="flex min-h-[44px] items-center gap-3 text-sm text-[#CBD2DC] cursor-pointer">
@@ -239,13 +239,13 @@ export const TripsFuelView: React.FC<TripsFuelViewProps> = ({
               type="checkbox"
               checked={fullTank}
               onChange={(e) => setFullTank(e.target.checked)}
-              className="h-4 w-4 accent-[#F5C400]"
+              className="h-4 w-4 accent-[#E11D2E]"
             />
             <span>{isElectric ? 'Tam şarj (%100)' : 'Depo tam doldu'}</span>
           </label>
           <button
             type="submit"
-            className="w-full inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#F5C400] px-5 py-3 text-sm font-semibold text-[#0B0D10] hover:bg-[#FFD329] transition-colors cursor-pointer"
+            className="w-full inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#E11D2E] px-5 py-3 text-sm font-semibold text-white hover:bg-[#F43F4E] transition-colors cursor-pointer"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             <span>Kayıt Ekle</span>
@@ -255,7 +255,7 @@ export const TripsFuelView: React.FC<TripsFuelViewProps> = ({
         {/* Chart & Table */}
         <div className="lg:col-span-8 space-y-6">
           {sortedAsc.length > 0 && (
-            <div className="rounded-2xl border border-white/[0.08] bg-[#13171D] p-6">
+            <div className="rounded-2xl border border-white/[0.08] bg-[#121419] p-6">
               <div className="flex items-baseline justify-between gap-4">
                 <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">Harcama Geçmişi</h2>
                 <span className="text-xs text-[#9AA4B2]">Son {Math.min(8, sortedAsc.length)} dolum (TL)</span>
@@ -270,7 +270,7 @@ export const TripsFuelView: React.FC<TripsFuelViewProps> = ({
                       </span>
                       <div className="w-full flex items-end h-24 rounded-t-md bg-white/[0.04]">
                         <div
-                          className="w-full rounded-t-md bg-[#F5C400]"
+                          className="w-full rounded-t-md bg-[#E11D2E]"
                           style={{height: `${pct}%`}}
                         />
                       </div>
@@ -284,7 +284,7 @@ export const TripsFuelView: React.FC<TripsFuelViewProps> = ({
             </div>
           )}
 
-          <div className="rounded-2xl border border-white/[0.08] bg-[#13171D] overflow-hidden">
+          <div className="rounded-2xl border border-white/[0.08] bg-[#121419] overflow-hidden">
             <div className="px-6 py-4 border-b border-white/[0.06]">
               <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">Kayıt Tablosu</h2>
             </div>

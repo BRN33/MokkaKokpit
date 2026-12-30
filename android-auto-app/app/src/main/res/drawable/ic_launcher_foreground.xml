@@ -8,12 +8,12 @@
         android:fillColor="@android:color/transparent"
         android:pathData="M54,30a24,24 0,1 1,-0.01,0z"
         android:strokeWidth="5"
-        android:strokeColor="#F5C400" />
+        android:strokeColor="#E11D2E" />
     <path
         android:fillColor="@android:color/transparent"
         android:pathData="M24,56.5H56L49,51.5H84"
         android:strokeWidth="4.6"
-        android:strokeColor="#F5C400"
+        android:strokeColor="#F4F5F7"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
 </vector>

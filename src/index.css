@@ -9,23 +9,24 @@
 
 @layer base {
   :root {
-    --surface-canvas: #0b0d10;
-    --surface-panel: #13171d;
-    --surface-elevated: #181d25;
+    --surface-canvas: #090a0d;
+    --surface-panel: #121419;
+    --surface-elevated: #181b22;
     --border-hairline: rgba(255, 255, 255, 0.08);
-    --accent-volt: #f5c400;
-    --accent-volt-hover: #ffd329;
+    --accent-gs: #e11d2e;
+    --accent-gs-hover: #f43f4e;
   }
 
   html {
     background-color: var(--surface-canvas);
-    color: #f1f3f5;
+    color: #f4f5f7;
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
   }
 
   body {
     overflow-x: hidden;
+    touch-action: pan-y;
   }
 }
 
@@ -39,6 +40,22 @@
 
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Smooth slide entrance for horizontal swipe navigation */
+@keyframes mokkaSlideIn {
+  from {
+    opacity: 0.7;
+    transform: translateX(var(--swipe-offset, 18px));
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.mokka-page-enter {
+  animation: mokkaSlideIn 190ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
