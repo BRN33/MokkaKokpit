@@ -132,9 +132,22 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
       }
     };
     window.addEventListener('mokka-update-status', onUpdateStatus);
+    const onSystemState = (ev: Event) => {
+      const detail = (ev as CustomEvent<{bluetoothEnabled?: boolean}>).detail;
+      if (detail?.bluetoothEnabled) {
+        if (nativeBridge.hasBluetoothPermission()) {
+          loadNativePairedDevices();
+        }
+      } else if (detail && detail.bluetoothEnabled === false) {
+        setPairedDevices([]);
+        setBtError('Telefonunuzun Bluetooth bağlantısı kapalı. Açıp tekrar deneyin.');
+      }
+    };
+    window.addEventListener('mokka-system-state-updated', onSystemState);
     return () => {
       window.removeEventListener('mokka-bt-permission-updated', onPermUpdated);
       window.removeEventListener('mokka-update-status', onUpdateStatus);
+      window.removeEventListener('mokka-system-state-updated', onSystemState);
     };
   }, [loadNativePairedDevices, nativeBridge]);
 
@@ -694,7 +707,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
                 Android Auto APK Projesini İndir (.zip)
               </h3>
               <p className="text-xs leading-relaxed text-[#9AA4B2] max-w-2xl">
-                v1.8.0 paketi; internetsiz P2P Konvoy Telsizi (Google Nearby Connections), doğrulanmış sabit APK imzası, galeriden özel araç fotoğrafı seçme, sürükle-bırak sıralama, otomatik GPS başlatma ve siyah-kırmızı GS temayı içerir.
+                v1.8.1 paketi; anlık Konum/Bluetooth/Wi-Fi algılama, tek telefonla Yankı Testi destekli P2P Konvoy Telsizi, sabit APK imzası ve galeriden özel araç fotoğrafı seçme özelliğini içerir.
               </p>
             </div>
             <button

@@ -55,6 +55,10 @@ class NearbyTelsizManager(
     private val isRunning = AtomicBoolean(false)
     private val isTalking = AtomicBoolean(false)
     private val isReleased = AtomicBoolean(false)
+    private val selfTestCancel = AtomicBoolean(false)
+    @Volatile
+    private var selfTestState = "idle"
+    private var selfTestThread: Thread? = null
 
     private var activeChannel = "genel"
     private var localNickname = "Mokka"
@@ -546,6 +550,168 @@ class NearbyTelsizManager(
         }
     }
 
+    @SuppressLint("MissingPermission")
+    fun startSelfTest() {
+        if (isReleased.get()) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            emitError("Yankı testi için mikrofon iznini onaylayın.")
+            return
+        }
+        if (isTalking.get()) {
+            stopTalkingInternal(sendEndPacket = true)
+        }
+        stopSelfTest()
+
+        selfTestCancel.set(false)
+        selfTestState = "recording"
+        emitState("Yankı testi: 3 saniye konuşun...", micLevel = 0)
+
+        selfTestThread = Thread({
+            val minBuf = AudioRecord.getMinBufferSize(
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            val bufferSize = maxOf(minBuf * 2, CHUNK_BYTES * 2, 4096)
+            val recordedChunks = ArrayList<ByteArray>()
+            var totalBytes = 0
+            val maxBytes = SAMPLE_RATE * 2 * 3 // 3 saniye @ 16kHz 16-bit mono
+
+            var rec: AudioRecord? = null
+            try {
+                rec = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferSize
+                )
+                if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                    selfTestState = "idle"
+                    emitError("Mikrofon başlatılamadı.")
+                    return@Thread
+                }
+                rec.startRecording()
+                val buf = ByteArray(CHUNK_BYTES)
+                var lastEmit = 0L
+                while (totalBytes < maxBytes && !selfTestCancel.get() && !isReleased.get()) {
+                    val read = rec.read(buf, 0, buf.size)
+                    if (read > 0) {
+                        val copy = buf.copyOf(read)
+                        recordedChunks.add(copy)
+                        totalBytes += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmit >= 110L) {
+                            lastEmit = now
+                            emitState(null, micLevel = computeRmsPercent(copy, 0, copy.size))
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                if (!selfTestCancel.get()) {
+                    selfTestState = "idle"
+                    emitError("Yankı testi kaydı başarısız oldu.")
+                }
+                return@Thread
+            } finally {
+                try {
+                    rec?.let {
+                        if (it.recordingState == AudioRecord.RECORDSTATE_RECORDING) it.stop()
+                        it.release()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            if (selfTestCancel.get() || isReleased.get() || recordedChunks.isEmpty()) {
+                selfTestState = "idle"
+                emitState(null, micLevel = 0)
+                return@Thread
+            }
+
+            selfTestState = "playing"
+            emitState("Kaydedilen ses hoparlörden oynatılıyor...", micLevel = 0)
+            var testTrack: AudioTrack? = null
+            try {
+                requestPlaybackAudioFocus()
+                val minOut = AudioTrack.getMinBufferSize(
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                )
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val format = AudioFormat.Builder()
+                    .setSampleRate(SAMPLE_RATE)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+                testTrack = AudioTrack.Builder()
+                    .setAudioAttributes(attrs)
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(maxOf(minOut * 2, 8192))
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+                if (testTrack.state == AudioTrack.STATE_INITIALIZED) {
+                    testTrack.play()
+                    var lastEmit = 0L
+                    for (chunk in recordedChunks) {
+                        if (selfTestCancel.get() || isReleased.get()) break
+                        testTrack.write(chunk, 0, chunk.size)
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmit >= 120L) {
+                            lastEmit = now
+                            emitState(null, micLevel = computeRmsPercent(chunk, 0, chunk.size))
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                if (!selfTestCancel.get()) {
+                    selfTestState = "idle"
+                    emitError("Yankı testi oynatması başarısız oldu.")
+                }
+                return@Thread
+            } finally {
+                try {
+                    testTrack?.let {
+                        if (it.playState == AudioTrack.PLAYSTATE_PLAYING) it.stop()
+                        it.release()
+                    }
+                } catch (_: Exception) {
+                }
+                if (!lastIncomingActive) abandonPlaybackAudioFocus()
+            }
+
+            if (!selfTestCancel.get() && !isReleased.get()) {
+                selfTestState = "done"
+                emitState("Yankı testi tamamlandı. Kendi sesinizi duyduysanız mikrofon ve hoparlör hattı hazır.", micLevel = 0)
+            } else {
+                selfTestState = "idle"
+                emitState(null, micLevel = 0)
+            }
+        }, "mokka-telsiz-selftest").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    fun stopSelfTest() {
+        selfTestCancel.set(true)
+        try {
+            selfTestThread?.join(300L)
+        } catch (_: InterruptedException) {
+        }
+        selfTestThread = null
+        if (selfTestState == "recording" || selfTestState == "playing") {
+            selfTestState = "idle"
+            emitState(null, micLevel = 0)
+        }
+    }
+
     fun getStateJson(): JSONObject {
         val peersArr = JSONArray()
         for ((id, name) in connectedPeers) {
@@ -561,6 +727,7 @@ class NearbyTelsizManager(
             .put("incomingActive", lastIncomingActive)
             .put("incomingSpeaker", lastSpeakerName)
             .put("incomingLevel", lastIncomingLevel)
+            .put("selfTest", selfTestState)
     }
 
     private fun emitState(message: String?, micLevel: Int? = null) {
@@ -577,6 +744,7 @@ class NearbyTelsizManager(
 
     fun release() {
         if (isReleased.getAndSet(true)) return
+        stopSelfTest()
         stopInternal(emitAfter = false)
         playbackExecutor.shutdownNow()
     }

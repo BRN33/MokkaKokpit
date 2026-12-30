@@ -17,9 +17,17 @@ interface TelsizState {
   incomingActive: boolean;
   incomingSpeaker: string;
   incomingLevel: number;
+  selfTest?: 'idle' | 'recording' | 'playing' | 'done';
   micLevel?: number;
   message?: string;
   error?: string;
+}
+
+interface SystemRadioState {
+  locationEnabled: boolean;
+  locationPermission: boolean;
+  bluetoothEnabled: boolean;
+  wifiEnabled: boolean;
 }
 
 interface AndroidTelsizBridge {
@@ -31,6 +39,9 @@ interface AndroidTelsizBridge {
   startTelsizTalking?: () => void;
   stopTelsizTalking?: () => void;
   getTelsizStateJson?: () => string;
+  startTelsizSelfTest?: () => void;
+  stopTelsizSelfTest?: () => void;
+  getSystemStateJson?: () => string;
 }
 
 function getTelsizBridge(): AndroidTelsizBridge | null {
@@ -68,9 +79,10 @@ export const TelsizView: React.FC = () => {
   const [tapMode, setTapMode] = useLocalStorage<boolean>('mokka.telsiz.tapmode.v1', true);
 
   const [state, setState] = useState<TelsizState>(INITIAL_STATE);
+  const [radioState, setRadioState] = useState<SystemRadioState | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const pendingStartRef = useRef(false);
+  const pendingStartRef = useRef<'network' | 'selftest' | null>(null);
 
   const safeChannel = sanitizeChannel(channel) || 'genel';
   const safeNickname = nickname.trim().slice(0, 20) || 'Mokka';
@@ -96,8 +108,11 @@ export const TelsizView: React.FC = () => {
     try {
       const raw = bridge.getTelsizStateJson?.();
       if (raw) {
-        const parsed = JSON.parse(raw) as Partial<TelsizState>;
-        applyEvent(parsed);
+        applyEvent(JSON.parse(raw) as Partial<TelsizState>);
+      }
+      const sysRaw = bridge.getSystemStateJson?.();
+      if (sysRaw) {
+        setRadioState(JSON.parse(sysRaw) as SystemRadioState);
       }
     } catch {
       // İlk durum okunamadıysa varsayılanla devam et
@@ -108,15 +123,27 @@ export const TelsizView: React.FC = () => {
       if (!detail || typeof detail !== 'object') return;
       applyEvent(detail);
 
-      if (pendingStartRef.current && detail.permissionsGranted && !detail.active) {
-        pendingStartRef.current = false;
+      if (pendingStartRef.current === 'network' && detail.permissionsGranted && !detail.active) {
+        pendingStartRef.current = null;
         bridge.startTelsiz?.(safeChannel, safeNickname);
+      } else if (pendingStartRef.current === 'selftest' && detail.permissionsGranted) {
+        pendingStartRef.current = null;
+        bridge.startTelsizSelfTest?.();
+      }
+    };
+
+    const onSystemState = (ev: Event) => {
+      const detail = (ev as CustomEvent<SystemRadioState>).detail;
+      if (detail && typeof detail === 'object') {
+        setRadioState(detail);
       }
     };
 
     window.addEventListener('mokka-telsiz-event', onTelsizEvent);
+    window.addEventListener('mokka-system-state-updated', onSystemState);
     return () => {
       window.removeEventListener('mokka-telsiz-event', onTelsizEvent);
+      window.removeEventListener('mokka-system-state-updated', onSystemState);
     };
   }, [applyEvent, bridge, safeChannel, safeNickname]);
 
@@ -125,19 +152,35 @@ export const TelsizView: React.FC = () => {
     setErrorMsg(null);
 
     if (state.active) {
-      pendingStartRef.current = false;
+      pendingStartRef.current = null;
       bridge.stopTelsiz?.();
       return;
     }
 
     if (!bridge.hasTelsizPermissions?.()) {
-      pendingStartRef.current = true;
+      pendingStartRef.current = 'network';
       setStatusMsg('Mikrofon ve yakın cihaz izinleri isteniyor...');
       bridge.requestTelsizPermissions?.();
       return;
     }
 
     bridge.startTelsiz?.(safeChannel, safeNickname);
+  };
+
+  const handleSelfTest = () => {
+    if (!bridge) return;
+    setErrorMsg(null);
+    if (state.selfTest === 'recording' || state.selfTest === 'playing') {
+      bridge.stopTelsizSelfTest?.();
+      return;
+    }
+    if (!bridge.hasTelsizPermissions?.()) {
+      pendingStartRef.current = 'selftest';
+      setStatusMsg('Yankı testi için mikrofon ve yakın cihaz izinleri isteniyor...');
+      bridge.requestTelsizPermissions?.();
+      return;
+    }
+    bridge.startTelsizSelfTest?.();
   };
 
   const handleStartTalk = () => {
@@ -173,7 +216,13 @@ export const TelsizView: React.FC = () => {
     }
   };
 
-  const activeLevel = state.talking ? state.micLevel ?? 0 : state.incomingActive ? state.incomingLevel : 0;
+  const selfTestActive = state.selfTest === 'recording' || state.selfTest === 'playing';
+  const activeLevel =
+    state.talking || selfTestActive
+      ? state.micLevel ?? 0
+      : state.incomingActive
+        ? state.incomingLevel
+        : 0;
 
   return (
     <div className="space-y-5">
@@ -283,6 +332,28 @@ export const TelsizView: React.FC = () => {
           </div>
 
           <div className="space-y-3">
+            {bridge && radioState && (
+              <div className="grid grid-cols-3 gap-2 text-[11px]">
+                {[
+                  {label: 'Konum', ok: radioState.locationEnabled},
+                  {label: 'Bluetooth', ok: radioState.bluetoothEnabled},
+                  {label: 'Wi-Fi', ok: radioState.wifiEnabled},
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    className={`flex items-center justify-between rounded-lg border px-2.5 py-2 ${
+                      item.ok
+                        ? 'border-[#22C55E]/35 bg-[#22C55E]/10 text-[#86EFAC]'
+                        : 'border-white/10 bg-[#181B22] text-[#9CA3AF]'
+                    }`}
+                  >
+                    <span className="truncate">{item.label}</span>
+                    <span className="font-mono font-semibold">{item.ok ? 'Açık' : 'Kapalı'}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <button
               type="button"
               disabled={!bridge}
@@ -296,6 +367,24 @@ export const TelsizView: React.FC = () => {
               <Power className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{state.active ? 'Telsiz Ağını Kapat' : 'Telsiz Ağını Aç'}</span>
             </button>
+
+            {bridge && (
+              <button
+                type="button"
+                onClick={handleSelfTest}
+                disabled={state.talking}
+                className="w-full inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2.5 text-xs font-medium text-[#E5E7EB] hover:bg-white/[0.1] disabled:opacity-45 transition-colors cursor-pointer"
+              >
+                <Volume2 className="h-4 w-4 shrink-0 text-[#E11D2E]" aria-hidden="true" />
+                <span>
+                  {state.selfTest === 'recording'
+                    ? 'Kaydediliyor (3 sn)... Durdur'
+                    : state.selfTest === 'playing'
+                      ? 'Sesiniz Oynatılıyor... Durdur'
+                      : 'Yankı Testi (Tek Telefon · 3 sn)'}
+                </span>
+              </button>
+            )}
 
             {statusMsg && !errorMsg && (
               <p className="text-xs text-[#9CA3AF]">{statusMsg}</p>

@@ -72,12 +72,18 @@ export function useGpsTelemetry() {
   const clockTimerRef = useRef<number | null>(null);
   const lastCoordRef = useRef<{lat: number; lng: number} | null>(null);
   const demoTickRef = useRef(0);
+  const manuallyStoppedRef = useRef(false);
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   const openLocationSettings = useCallback(() => {
     getLocationBridge()?.openLocationSettings?.();
   }, []);
 
-  const stopAll = useCallback(() => {
+  const stopAllInternal = useCallback((userInitiated: boolean) => {
+    if (userInitiated) {
+      manuallyStoppedRef.current = true;
+    }
     if (watchIdRef.current !== null) {
       navigator.geolocation?.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
@@ -99,6 +105,10 @@ export function useGpsTelemetry() {
       error: null,
     }));
   }, []);
+
+  const stopAll = useCallback(() => {
+    stopAllInternal(true);
+  }, [stopAllInternal]);
 
   const resetTrip = useCallback(() => {
     lastCoordRef.current = null;
@@ -148,7 +158,8 @@ export function useGpsTelemetry() {
   }, []);
 
   const startLive = useCallback(() => {
-    stopAll();
+    manuallyStoppedRef.current = false;
+    stopAllInternal(false);
     const bridge = getLocationBridge();
     if (bridge && typeof bridge.isLocationEnabled === 'function' && !bridge.isLocationEnabled()) {
       setState((prev) => ({
@@ -208,7 +219,7 @@ export function useGpsTelemetry() {
             : err.code === 2
               ? 'GPS sinyali alınamıyor. Açık alana çıktığınızda tekrar deneyin.'
               : 'Uydu sinyali zaman aşımına uğradı. Tekrar deneyin.';
-        stopAll();
+        stopAllInternal(false);
         setState((prev) => ({
           ...prev,
           mode: 'idle',
@@ -219,10 +230,10 @@ export function useGpsTelemetry() {
       },
       {enableHighAccuracy: true, maximumAge: 1000, timeout: 15000},
     );
-  }, [applyPosition, stopAll]);
+  }, [applyPosition, stopAllInternal]);
 
   const startDemo = useCallback(() => {
-    stopAll();
+    stopAllInternal(false);
     demoTickRef.current = 0;
     setState((prev) => ({
       ...prev,
@@ -252,10 +263,59 @@ export function useGpsTelemetry() {
         tripDistanceKm: prev.tripDistanceKm + (speed / 3600) * 0.5,
       }));
     }, 500);
-  }, [stopAll]);
+  }, [stopAllInternal]);
 
   useEffect(() => {
+    const syncWithDeviceState = (detail?: {locationEnabled?: boolean; locationPermission?: boolean}) => {
+      const bridge = getLocationBridge();
+      const locEnabled =
+        typeof detail?.locationEnabled === 'boolean'
+          ? detail.locationEnabled
+          : bridge && typeof bridge.isLocationEnabled === 'function'
+            ? bridge.isLocationEnabled()
+            : true;
+      const cur = stateRef.current;
+
+      if (locEnabled) {
+        if (
+          cur.locationServiceOff ||
+          (cur.mode === 'idle' &&
+            !manuallyStoppedRef.current &&
+            (detail?.locationPermission === true || (bridge && cur.error !== null)))
+        ) {
+          startLive();
+        }
+      } else if (cur.mode === 'live') {
+        stopAllInternal(false);
+        setState((prev) => ({
+          ...prev,
+          mode: 'idle',
+          hasFix: false,
+          locationServiceOff: true,
+          error: 'Telefonunuzun Konum (GPS) anahtarı kapalı. Açmak için "Konumu Aç" düğmesine dokunun.',
+        }));
+      }
+    };
+
+    const onSystemState = (ev: Event) => {
+      const detail = (ev as CustomEvent<{locationEnabled?: boolean; locationPermission?: boolean}>).detail;
+      syncWithDeviceState(detail);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncWithDeviceState();
+      }
+    };
+    const onFocus = () => syncWithDeviceState();
+
+    window.addEventListener('mokka-system-state-updated', onSystemState);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+
     return () => {
+      window.removeEventListener('mokka-system-state-updated', onSystemState);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
       if (watchIdRef.current !== null) {
         navigator.geolocation?.clearWatch(watchIdRef.current);
       }
@@ -266,7 +326,7 @@ export function useGpsTelemetry() {
         window.clearInterval(clockTimerRef.current);
       }
     };
-  }, []);
+  }, [startLive, stopAllInternal]);
 
   return {
     ...state,

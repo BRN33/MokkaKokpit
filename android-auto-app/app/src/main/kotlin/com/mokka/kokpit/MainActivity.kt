@@ -2,7 +2,9 @@ package com.mokka.kokpit
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -15,6 +17,7 @@ import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -69,6 +72,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var latestAccelG: Double = -1.0
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private var receiverRegistered = false
+
+    private val systemStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            emitSystemStateEvent()
+        }
+    }
 
     private val locationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
@@ -343,20 +353,54 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         accelSensor?.let {
             sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
         }
+        registerSystemStateReceiver()
+        emitSystemStateEvent()
     }
 
     override fun onPause() {
+        unregisterSystemStateReceiver()
         sensorManager?.unregisterListener(this)
         super.onPause()
     }
 
     override fun onDestroy() {
+        unregisterSystemStateReceiver()
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
         telsizManager?.release()
         telsizManager = null
         ioExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun registerSystemStateReceiver() {
+        if (receiverRegistered) return
+        try {
+            val filter = IntentFilter().apply {
+                addAction(LocationManager.PROVIDERS_CHANGED_ACTION)
+                addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+                addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(systemStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(systemStateReceiver, filter)
+            }
+            receiverRegistered = true
+        } catch (_: Exception) {
+            receiverRegistered = false
+        }
+    }
+
+    private fun unregisterSystemStateReceiver() {
+        if (!receiverRegistered) return
+        try {
+            unregisterReceiver(systemStateReceiver)
+        } catch (_: Exception) {
+            // Zaten kaldırılmış olabilir
+        } finally {
+            receiverRegistered = false
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -494,6 +538,57 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
+    private fun isDeviceWifiEnabled(): Boolean {
+        return try {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            wm?.isWifiEnabled == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun isDeviceBluetoothEnabled(): Boolean {
+        return try {
+            val manager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            manager?.adapter?.isEnabled == true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun hasLocationPermissionGranted(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun getSystemStateJsonObj(): JSONObject {
+        return JSONObject()
+            .put("locationEnabled", isDeviceLocationEnabled())
+            .put("locationPermission", hasLocationPermissionGranted())
+            .put("bluetoothEnabled", isDeviceBluetoothEnabled())
+            .put("wifiEnabled", isDeviceWifiEnabled())
+    }
+
+    private fun emitSystemStateEvent() {
+        val safeJson = getSystemStateJsonObj().toString()
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('mokka-system-state-updated',{detail:$safeJson}));",
+                    null
+                )
+            }
+        }
+    }
+
     private fun isAllowedUpdateUrl(rawUrl: String): Boolean {
         return try {
             val uri = Uri.parse(rawUrl)
@@ -556,9 +651,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun getCurrentVersionName(): String {
         return try {
             val info = packageManager.getPackageInfo(packageName, 0)
-            info.versionName ?: "1.8.0"
+            info.versionName ?: "1.8.1"
         } catch (_: Exception) {
-            "1.8.0"
+            "1.8.1"
         }
     }
 
@@ -1012,6 +1107,19 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         @JavascriptInterface
         fun getTelsizStateJson(): String =
             telsizManager?.getStateJson()?.toString() ?: "{}"
+
+        @JavascriptInterface
+        fun startTelsizSelfTest() {
+            telsizManager?.startSelfTest()
+        }
+
+        @JavascriptInterface
+        fun stopTelsizSelfTest() {
+            telsizManager?.stopSelfTest()
+        }
+
+        @JavascriptInterface
+        fun getSystemStateJson(): String = getSystemStateJsonObj().toString()
     }
 
     private fun guessMimeType(path: String): String {
