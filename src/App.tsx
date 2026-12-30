@@ -78,6 +78,35 @@ export default function App() {
   const [maintenance, setMaintenance] = useLocalStorage<MaintenanceItem[]>('mokka.maintenance.v1', DEFAULT_MAINTENANCE);
   const [destinations, setDestinations] = useLocalStorage<SavedDestination[]>('mokka.destinations.v1', DEFAULT_DESTINATIONS);
   const [contacts, setContacts] = useLocalStorage<QuickContact[]>('mokka.contacts.v1', DEFAULT_CONTACTS);
+  const [uiScale, setUiScale] = useLocalStorage<'auto' | '75' | '85' | '100'>('mokka.uiscale.v1', 'auto');
+
+  useEffect(() => {
+    document.documentElement.dataset.uiScale = uiScale;
+  }, [uiScale]);
+
+  useEffect(() => {
+    const applyCarFlag = (isCar?: boolean) => {
+      const landscapeShort = window.innerWidth >= 560 && window.innerWidth > window.innerHeight && window.innerHeight <= 600;
+      const active = Boolean(isCar) || landscapeShort;
+      document.documentElement.dataset.carDisplay = active ? 'true' : 'false';
+    };
+
+    const bridge = (window as unknown as {AndroidBridge?: {isCarDisplay?: () => boolean}}).AndroidBridge;
+    applyCarFlag(bridge?.isCarDisplay?.());
+
+    const onResize = () => applyCarFlag(bridge?.isCarDisplay?.());
+    const onDisplayMode = (ev: Event) => {
+      const detail = (ev as CustomEvent<{isCarDisplay?: boolean}>).detail;
+      applyCarFlag(detail?.isCarDisplay);
+    };
+
+    window.addEventListener('resize', onResize);
+    window.addEventListener('mokka-display-mode', onDisplayMode);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('mokka-display-mode', onDisplayMode);
+    };
+  }, []);
 
   const gps = useGpsTelemetry();
   const deviceTelemetry = useDeviceTelemetry();
@@ -271,17 +300,17 @@ export default function App() {
       {/* Compact GS Black & Red Top Bar tailored for 7-inch landscape screens */}
       {!isFullscreen && (
         <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0D]/95 backdrop-blur-md">
-        <div className="mx-auto flex h-12 sm:h-14 max-w-[1440px] items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6 lg:px-8">
+        <div className="car-header-bar mx-auto flex h-12 sm:h-13 max-w-[1440px] items-center justify-between gap-3 sm:gap-6 px-3 sm:px-6 lg:px-8">
           <button
             type="button"
             onClick={() => navigateTo('kokpit')}
-            className="font-display text-base sm:text-lg font-semibold tracking-tight text-white whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-2"
+            className="font-display text-sm sm:text-base font-semibold tracking-tight text-white whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-2"
           >
-            <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#E11D2E]" aria-hidden="true" />
+            <span className="inline-block h-2 w-2 rounded-full bg-[#E11D2E]" aria-hidden="true" />
             <span>Mokka Kokpit</span>
           </button>
 
-          <nav className="hidden md:flex items-center gap-5 lg:gap-7" aria-label="Ana menü">
+          <nav className="car-top-nav items-center gap-4 lg:gap-7" aria-label="Ana menü">
             {NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
               return (
@@ -289,14 +318,14 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => navigateTo(item.id)}
-                  className={`relative py-1.5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`relative py-1 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     active ? 'text-white' : 'text-[#9CA3AF] hover:text-white'
                   }`}
                   aria-current={active ? 'page' : undefined}
                 >
                   {item.label}
                   {active && (
-                    <span className="absolute -bottom-[14px] sm:-bottom-[17px] left-0 right-0 h-[2px] bg-[#E11D2E]" />
+                    <span className="absolute -bottom-[11px] left-0 right-0 h-[2px] bg-[#E11D2E]" />
                   )}
                 </button>
               );
@@ -329,10 +358,10 @@ export default function App() {
       <main
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        className={`mx-auto w-full flex-1 overflow-x-clip ${
+        className={`car-main-pad mx-auto w-full flex-1 overflow-x-clip ${
           isFullscreen
-            ? 'max-w-none px-3 sm:px-5 pt-3 pb-4'
-            : 'max-w-[1440px] px-3 sm:px-6 lg:px-8 pt-4 sm:pt-5 pb-24 md:pb-8'
+            ? 'max-w-none px-3 sm:px-5 pt-2.5 pb-3'
+            : 'max-w-[1440px] px-3 sm:px-5 lg:px-8 pt-3.5 sm:pt-4 pb-20 md:pb-6'
         }`}
       >
         <div
@@ -414,6 +443,8 @@ export default function App() {
               onImportBackup={handleImportBackup}
               deviceTelemetry={deviceTelemetry}
               gps={gps}
+              uiScale={uiScale}
+              onChangeUiScale={setUiScale}
             />
           )}
         </div>
@@ -421,7 +452,7 @@ export default function App() {
         {/* Subtle Swipe Page Indicator & Prev/Next Touch Controls (great for 7-inch car screens) */}
         {!isFullscreen && (
           <div
-            className="mt-5 flex items-center justify-center gap-3 select-none"
+            className="car-pager mt-4 flex items-center justify-center gap-3 select-none"
             aria-label="Sayfa geçişi"
           >
             <button
@@ -429,7 +460,7 @@ export default function App() {
               onClick={() => stepPage(-1)}
               disabled={activeIndex === 0}
               aria-label="Önceki sayfa"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#121419] text-[#E5E7EB] hover:border-[#E11D2E]/60 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-[#121419] text-[#E5E7EB] hover:border-[#E11D2E]/60 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -457,7 +488,7 @@ export default function App() {
               onClick={() => stepPage(1)}
               disabled={activeIndex === NAV_ITEMS.length - 1}
               aria-label="Sonraki sayfa"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#121419] text-[#E5E7EB] hover:border-[#E11D2E]/60 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-[#121419] text-[#E5E7EB] hover:border-[#E11D2E]/60 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -465,13 +496,13 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Bottom Thumb-Zone Navigation Bar */}
+      {/* Mobile Bottom Thumb-Zone Navigation Bar (hidden on landscape car displays) */}
       {!isFullscreen && (
         <nav
           aria-label="Mobil menü"
-          className="fixed bottom-0 left-0 right-0 z-40 border-t border-white/[0.08] bg-[#090A0D]/95 backdrop-blur-md pb-safe md:hidden"
+          className="car-bottom-nav fixed bottom-0 left-0 right-0 z-40 border-t border-white/[0.08] bg-[#090A0D]/95 backdrop-blur-md pb-safe"
         >
-          <div className="grid grid-cols-6 h-[56px]">
+          <div className="grid grid-cols-6 h-[54px]">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;

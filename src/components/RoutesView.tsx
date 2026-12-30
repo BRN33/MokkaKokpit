@@ -102,8 +102,8 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header Split Banner */}
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
-        <div className="lg:col-span-7 flex flex-col justify-center rounded-2xl border border-white/[0.08] bg-[#121419] p-6">
+      <section className="grid grid-cols-1 gap-4 md:grid-cols-12 items-stretch">
+        <div className="md:col-span-7 flex flex-col justify-center rounded-2xl border border-white/[0.08] bg-[#121419] p-4 sm:p-5">
           <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#F1F3F5]">
             Kayıtlı Rotalar ve Hızlı Arama
           </h1>
@@ -111,7 +111,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
             Sık gittiğiniz adresleri tek dokunuşla Google Haritalar veya Waze üzerinden başlatın. Satırların solundaki tutamaçtan sürükleyerek veya oklarla sırasını değiştirebilirsiniz.
           </p>
         </div>
-        <div className="lg:col-span-5 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#121419] min-h-[160px]">
+        <div className="md:col-span-5 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#121419] min-h-[140px]">
           {!imgFailed && (
             <img
               src={MOKKA_IMAGES.routeNight}
@@ -128,10 +128,10 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
         </div>
       </section>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-12 items-start">
         {/* Saved Destinations */}
-        <div className="lg:col-span-7 space-y-6">
-          <div className="rounded-2xl border border-white/[0.08] bg-[#121419] p-5 sm:p-6">
+        <div className="md:col-span-7 space-y-4">
+          <div className="rounded-2xl border border-white/[0.08] bg-[#121419] p-4 sm:p-5">
             <div className="flex items-baseline justify-between gap-2">
               <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">Kayıtlı Hedefler</h2>
               <span className="text-xs text-[#9CA3AF]">Sürükle veya oklarla sırala</span>
@@ -279,7 +279,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
         </div>
 
         {/* Quick Dial Contacts */}
-        <div className="lg:col-span-5 rounded-2xl border border-white/[0.08] bg-[#121419] p-5 sm:p-6">
+        <div className="md:col-span-5 rounded-2xl border border-white/[0.08] bg-[#121419] p-4 sm:p-5">
           <div className="flex items-baseline justify-between gap-2">
             <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">Hızlı Arama Kişileri</h2>
             <span className="text-xs text-[#9CA3AF]">Sürükle / oklar</span>

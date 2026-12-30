@@ -225,13 +225,13 @@ export const TelsizView: React.FC = () => {
         : 0;
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-2.5">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-white">
+          <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-white">
             Konvoy Telsizi
           </h1>
-          <p className="mt-1 text-sm text-[#9CA3AF]">
+          <p className="mt-0.5 text-xs sm:text-sm text-[#9CA3AF]">
             İnternetsiz P2P sesli iletişim (Bluetooth LE keşif + Wi-Fi Direct mesh · ~15–50 m).
           </p>
         </div>
@@ -263,9 +263,9 @@ export const TelsizView: React.FC = () => {
         </section>
       )}
 
-      <section className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-stretch">
+      <section className="grid grid-cols-1 gap-4 md:grid-cols-12 items-stretch">
         {/* Left: Channel & Power Settings */}
-        <div className="lg:col-span-5 flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#121419] p-5 sm:p-6 space-y-5">
+        <div className="md:col-span-5 flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#121419] p-4 sm:p-5 space-y-4">
           <div className="space-y-4">
             <div className="flex items-center gap-2 text-[#E11D2E]">
               <Radio className="h-5 w-5" aria-hidden="true" />
@@ -403,7 +403,7 @@ export const TelsizView: React.FC = () => {
         {/* Center/Right: Giant Driving-Safe Push-to-Talk Control */}
         <div
           data-no-swipe
-          className="lg:col-span-7 flex flex-col justify-between items-center rounded-2xl border border-white/[0.08] bg-[#121419] p-6 text-center min-h-[300px]"
+          className="md:col-span-7 flex flex-col justify-between items-center rounded-2xl border border-white/[0.08] bg-[#121419] p-4 sm:p-5 text-center min-h-[240px]"
         >
           <div className="w-full flex items-center justify-between gap-2 text-xs text-[#9CA3AF]">
             <span className="inline-flex items-center gap-1.5">
@@ -438,7 +438,7 @@ export const TelsizView: React.FC = () => {
             onPointerUp={handlePttPointerUp}
             onPointerCancel={handlePttPointerUp}
             onPointerLeave={handlePttPointerUp}
-            className={`my-5 flex h-44 w-44 sm:h-48 sm:w-48 touch-none select-none flex-col items-center justify-center gap-2.5 rounded-full border-4 transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+            className={`car-ptt-btn my-4 flex h-40 w-40 sm:h-44 sm:w-44 touch-none select-none flex-col items-center justify-center gap-2 rounded-full border-4 transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
               state.talking
                 ? 'border-[#FF6B78] bg-[#E11D2E] text-white scale-[1.03] shadow-[0_0_48px_rgba(225,29,46,0.55)]'
                 : state.incomingActive
@@ -503,7 +503,7 @@ export const TelsizView: React.FC = () => {
               : 'Telsiz ağını açtığınızda aynı kanal kodunu giren yakındaki Android telefonlar eşleşme gerekmeden otomatik bağlanır.'}
           </p>
         ) : (
-          <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <ul className="grid grid-cols-2 md:grid-cols-3 gap-3">
             {state.peers.map((peer) => {
               const isSpeaking = state.incomingActive && state.incomingSpeaker === peer.name;
               return (

@@ -84,11 +84,11 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-12 items-start">
         {/* Editable Vehicle Profile */}
         <form
           onSubmit={handleProfileSave}
-          className="lg:col-span-5 rounded-2xl border border-white/[0.08] bg-[#121419] p-6 space-y-4"
+          className="md:col-span-5 rounded-2xl border border-white/[0.08] bg-[#121419] p-4 sm:p-5 space-y-4"
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">Araç Bilgileri</h2>
@@ -205,7 +205,7 @@ export const MaintenanceView: React.FC<MaintenanceViewProps> = ({
         </form>
 
         {/* Maintenance Checklist & Add Reminder */}
-        <div className="lg:col-span-7 space-y-6">
+        <div className="md:col-span-7 space-y-4">
           <div className="rounded-2xl border border-white/[0.08] bg-[#121419] p-6">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.06] pb-4">
               <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">Bakım ve Hatırlatıcılar</h2>

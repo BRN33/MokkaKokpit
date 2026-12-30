@@ -2,6 +2,7 @@ package com.mokka.kokpit
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.UiModeManager
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
@@ -9,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -168,7 +170,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 mediaPlaybackRequiresUserGesture = false
                 cacheMode = WebSettings.LOAD_DEFAULT
                 useWideViewPort = true
-                loadWithOverviewMode = true
+                loadWithOverviewMode = false
+                // Araç ekranı ve sistem yazı boyutu büyümesini engelle (tutarlı kompakt ölçek)
+                textZoom = 100
+                setSupportZoom(false)
+                builtInZoomControls = false
+                displayZoomControls = false
                 // Güvenlik sertleştirmesi: yerel dosya ve karışık içerik erişimi kapalı
                 allowFileAccess = false
                 allowContentAccess = false
@@ -306,6 +313,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     }
                 }
 
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    emitDisplayModeEvent()
+                }
+
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?
@@ -357,6 +369,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         registerSystemStateReceiver()
         emitSystemStateEvent()
+        emitDisplayModeEvent()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyImmersiveMode(isImmersive)
+        emitDisplayModeEvent()
     }
 
     override fun onPause() {
@@ -591,6 +610,33 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
+    private fun isRunningOnCarDisplay(): Boolean {
+        return try {
+            val uiModeMgr = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+            val isCarMode = uiModeMgr?.currentModeType == Configuration.UI_MODE_TYPE_CAR
+            val cfg = resources.configuration
+            val isShortLandscape = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+                cfg.screenHeightDp in 1..600
+            isCarMode || isShortLandscape
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun emitDisplayModeEvent() {
+        val isCar = isRunningOnCarDisplay()
+        val payload = JSONObject().put("isCarDisplay", isCar).toString()
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed && ::webView.isInitialized) {
+                webView.evaluateJavascript(
+                    "document.documentElement.dataset.carDisplay='${if (isCar) "true" else "false"}';" +
+                        "window.dispatchEvent(new CustomEvent('mokka-display-mode',{detail:$payload}));",
+                    null
+                )
+            }
+        }
+    }
+
     private fun isAllowedUpdateUrl(rawUrl: String): Boolean {
         return try {
             val uri = Uri.parse(rawUrl)
@@ -653,9 +699,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun getCurrentVersionName(): String {
         return try {
             val info = packageManager.getPackageInfo(packageName, 0)
-            info.versionName ?: "1.8.2"
+            info.versionName ?: "1.8.3"
         } catch (_: Exception) {
-            "1.8.2"
+            "1.8.3"
         }
     }
 
@@ -669,7 +715,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 info.versionCode.toLong()
             }
         } catch (_: Exception) {
-            14L
+            15L
         }
     }
 
@@ -1150,6 +1196,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         @JavascriptInterface
         fun getSystemStateJson(): String = getSystemStateJsonObj().toString()
+
+        @JavascriptInterface
+        fun isCarDisplay(): Boolean = isRunningOnCarDisplay()
     }
 
     private fun guessMimeType(path: String): String {

@@ -191,7 +191,7 @@ export const TripsFuelView: React.FC<TripsFuelViewProps> = ({
       </div>
 
       {/* KPI Summary Row */}
-      <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3.5 md:grid-cols-4">
         <div className="rounded-2xl border border-white/[0.08] bg-[#121419] p-5">
           <span className="text-xs text-[#9AA4B2]">Ortalama Tüketim</span>
           <p className="mt-2 font-mono text-2xl sm:text-3xl font-semibold tabular-nums text-[#FF6B78]">
@@ -227,11 +227,11 @@ export const TripsFuelView: React.FC<TripsFuelViewProps> = ({
         </div>
       </section>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-12 items-start">
         {/* Add Entry Form */}
         <form
           onSubmit={handleSubmit}
-          className="lg:col-span-4 rounded-2xl border border-white/[0.08] bg-[#121419] p-6 space-y-4"
+          className="md:col-span-4 rounded-2xl border border-white/[0.08] bg-[#121419] p-4 sm:p-5 space-y-4"
         >
           <h2 className="font-display text-lg font-semibold text-[#F1F3F5]">
             {isElectric ? 'Yeni Şarj Kaydı' : 'Yeni Yakıt Kaydı'}
@@ -333,7 +333,7 @@ export const TripsFuelView: React.FC<TripsFuelViewProps> = ({
         </form>
 
         {/* Pump Price Sources, Chart & Table */}
-        <div className="lg:col-span-8 space-y-6">
+        <div className="md:col-span-8 space-y-4">
           {/* Official Live Fuel Price Lookup */}
           {!isElectric && (
             <div className="rounded-2xl border border-white/[0.08] bg-[#121419] p-5 space-y-3">

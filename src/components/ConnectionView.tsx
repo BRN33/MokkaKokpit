@@ -11,6 +11,8 @@ interface ConnectionViewProps {
   onImportBackup: (payload: MokkaBackupPayload) => void;
   deviceTelemetry: DeviceTelemetry;
   gps: GpsSnapshot;
+  uiScale: 'auto' | '75' | '85' | '100';
+  onChangeUiScale: (scale: 'auto' | '75' | '85' | '100') => void;
 }
 
 interface PairedDevice {
@@ -64,6 +66,8 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
   onImportBackup,
   deviceTelemetry,
   gps,
+  uiScale,
+  onChangeUiScale,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [nativeBridge] = useState<AndroidBridgeLike | null>(() => getAndroidBridge());
@@ -483,8 +487,42 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
         </p>
       </section>
 
+      {/* Car Screen Scale Control (Fermata Auto / Screen2Auto / Phone) */}
+      <section className="rounded-2xl border border-white/[0.08] bg-[#121419] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-base font-semibold text-white">
+            Araç Ekranı Ölçeği
+          </h2>
+          <p className="mt-0.5 text-xs text-[#9AA4B2]">
+            Fermata Auto veya Screen2Auto ekranında butonlar büyük görünüyorsa buradan küçültebilirsiniz.
+          </p>
+        </div>
+        <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#090A0D] p-1 shrink-0" role="group" aria-label="Ekran ölçeği seçimi">
+          {([
+            {id: 'auto', label: 'Otomatik'},
+            {id: '75', label: '%75'},
+            {id: '85', label: '%85'},
+            {id: '100', label: '%100'},
+          ] as const).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => onChangeUiScale(opt.id)}
+              aria-pressed={uiScale === opt.id}
+              className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                uiScale === opt.id
+                  ? 'bg-[#E11D2E] text-white'
+                  : 'text-[#9CA3AF] hover:text-white'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
       {/* PWA Install + Bluetooth */}
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-2 items-stretch">
+      <section className="grid grid-cols-1 gap-5 md:grid-cols-2 items-stretch">
         <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#121419] p-6">
           <div>
             <div className="flex items-center gap-2.5 text-[#E11D2E]">
@@ -707,7 +745,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
                 Android Auto APK Projesini İndir (.zip)
               </h3>
               <p className="text-xs leading-relaxed text-[#9AA4B2] max-w-2xl">
-                v1.8.2 paketi; araç Bluetooth uyumlu Telsiz mikrofon düzeltmesi, Android Auto kart (grid) görünümü, güncelleme sonrası otomatik önbellek temizliği ve sabit APK imzasını içerir.
+                v1.8.3 paketi; Fermata Auto / Screen2Auto için otomatik araç ekranı ölçeği, yatay çok sütunlu yerleşim, Android Auto yüksek çözünürlüklü ızgara ikonları, araç Bluetooth uyumlu Telsiz ve sabit APK imzasını içerir.
               </p>
             </div>
             <button

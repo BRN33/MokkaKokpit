@@ -22,11 +22,85 @@
     color: #f4f5f7;
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  html[data-ui-scale="75"] {
+    font-size: 12px;
+  }
+
+  html[data-ui-scale="85"] {
+    font-size: 13.5px;
+  }
+
+  html[data-ui-scale="100"] {
+    font-size: 16px;
+  }
+
+  html[data-ui-scale="auto"][data-car-display="true"] {
+    font-size: 12.5px;
   }
 
   body {
     overflow-x: hidden;
     touch-action: pan-y;
+  }
+}
+
+/* Landscape short screens (7"/10" Android Auto / Fermata Auto / Screen2Auto) */
+@media (orientation: landscape) and (max-height: 600px) {
+  html[data-ui-scale="auto"] {
+    font-size: 12.5px;
+  }
+
+  .car-header-bar {
+    height: 2.75rem !important;
+  }
+
+  .car-main-pad {
+    padding-top: 0.6rem !important;
+    padding-bottom: 0.75rem !important;
+  }
+
+  .car-pager {
+    margin-top: 0.6rem !important;
+  }
+}
+
+/* On any landscape viewport >= 560px wide, use single-row top nav and hide phone bottom bar */
+.car-top-nav {
+  display: none;
+}
+
+.car-bottom-nav {
+  display: block;
+}
+
+@media (min-width: 768px), (orientation: landscape) and (min-width: 560px) {
+  .car-top-nav {
+    display: flex;
+  }
+
+  .car-bottom-nav {
+    display: none;
+  }
+}
+
+.car-hero-card {
+  min-height: 15.5rem;
+}
+
+@media (orientation: landscape) and (max-height: 600px) {
+  .car-hero-card {
+    min-height: 11.5rem;
+  }
+
+  .car-ptt-btn {
+    width: 9rem !important;
+    height: 9rem !important;
+    margin-top: 0.5rem !important;
+    margin-bottom: 0.5rem !important;
   }
 }
 

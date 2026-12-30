@@ -40,6 +40,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
     private var mokkaArtBitmap: Bitmap? = null
     private var gaugeBitmap: Bitmap? = null
     private var gaugeCanvas: Canvas? = null
+    private val tileIconCache = mutableMapOf<String, Bitmap>()
 
     private val handler = Handler(Looper.getMainLooper())
     private var isTracking = false
@@ -150,6 +151,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
                     mokkaArtBitmap
                 )
             )
+            setExtras(buildContentStyleExtras())
             isActive = true
         }
 
@@ -180,7 +182,20 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         gaugeBitmap?.recycle()
         gaugeBitmap = null
         gaugeCanvas = null
+        tileIconCache.values.forEach { bmp ->
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+        tileIconCache.clear()
         super.onDestroy()
+    }
+
+    private fun buildContentStyleExtras(): Bundle {
+        return Bundle().apply {
+            putBoolean(CONTENT_STYLE_SUPPORTED, true)
+            putInt(CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_GRID_ITEM_HINT_VALUE)
+            putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_GRID_ITEM_HINT_VALUE)
+            putInt(CONTENT_STYLE_SINGLE_ITEM_HINT, CONTENT_STYLE_GRID_ITEM_HINT_VALUE)
+        }
     }
 
     override fun onGetRoot(
@@ -188,13 +203,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         clientUid: Int,
         rootHints: Bundle?
     ): BrowserRoot {
-        // Android Auto'da sade gri liste yerine modern kart (grid) görünümü iste
-        val extras = Bundle().apply {
-            putBoolean(CONTENT_STYLE_SUPPORTED, true)
-            putInt(CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_GRID_ITEM_HINT_VALUE)
-            putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_GRID_ITEM_HINT_VALUE)
-        }
-        return BrowserRoot(ROOT_ID, extras)
+        return BrowserRoot(ROOT_ID, buildContentStyleExtras())
     }
 
     override fun onLoadChildren(
@@ -205,34 +214,34 @@ class MokkaMediaBrowserService : MediaBrowserService() {
             ROOT_ID -> mutableListOf(
                 playableItem(
                     ID_LIVE_GPS,
-                    if (isTracking) "GPS Durdur ($currentSpeedKmh)" else "Canlı GPS",
-                    "Hız kadranı ve yön",
-                    "GPS",
+                    if (isTracking) "GPS ($currentSpeedKmh)" else "Canlı GPS",
+                    "Hız kadranı",
+                    "speed",
                     "#E11D2E"
                 ),
-                playableItem(ID_RESET_TRIP, "Seferi Sıfırla", "Mesafe ve süre", "0 KM", "#2563EB"),
-                playableItem(ID_FUEL, "Akaryakıt", "En yakın istasyon", "YAKIT", "#F59E0B"),
-                playableItem(ID_SERVICE, "Opel Servis", "Haritada ara", "SERV", "#64748B"),
-                playableItem(ID_ASSIST, "Yol Yardım", "444 67 35", "444", "#E11D2E"),
-                playableItem(ID_OPEN_PHONE, "Kokpiti Aç", "Tam ekran panel", "MOKKA", "#111827"),
-                browsableItem(FOLDER_SPECS, "Mokka Bilgi", "Lastik ve bakım", "BİLGİ", "#374151"),
-                browsableItem(FOLDER_ACTIONS, "Tüm İşlemler", "Şarj ve acil çağrı", "DAHA", "#1F2937")
+                playableItem(ID_RESET_TRIP, "Sıfırla", "Sefer sayacı", "reset", "#3B82F6"),
+                playableItem(ID_FUEL, "Akaryakıt", "Yakın istasyon", "fuel", "#F59E0B"),
+                playableItem(ID_SERVICE, "Servis", "Opel yetkili", "service", "#94A3B8"),
+                playableItem(ID_ASSIST, "Yol Yardım", "444 67 35", "phone", "#E11D2E"),
+                playableItem(ID_OPEN_PHONE, "Kokpiti Aç", "Tam ekran", "screen", "#E5E7EB"),
+                browsableItem(FOLDER_SPECS, "Araç Bilgi", "Lastik · Bakım", "info", "#9CA3AF"),
+                browsableItem(FOLDER_ACTIONS, "Diğer", "Şarj · 112", "grid", "#64748B")
             )
 
             FOLDER_ACTIONS -> mutableListOf(
-                playableItem(ID_CHARGE, "Şarj Noktası", "Elektrikli araç şarjı", "ŞARJ", "#16A34A"),
-                playableItem(ID_EMERGENCY, "Acil (112)", "Acil arama ekranı", "112", "#DC2626"),
-                playableItem(ID_SERVICE, "Opel Servis", "Yetkili servis ara", "SERV", "#64748B"),
-                playableItem(ID_FUEL, "Akaryakıt", "En yakın istasyon", "YAKIT", "#F59E0B"),
-                playableItem(ID_ASSIST, "Yol Yardım", "444 67 35", "444", "#E11D2E"),
-                playableItem(ID_OPEN_PHONE, "Telefonda Aç", "Tam ekran kokpit", "TEL", "#111827")
+                playableItem(ID_CHARGE, "Şarj Noktası", "EV istasyon", "bolt", "#22C55E"),
+                playableItem(ID_EMERGENCY, "Acil 112", "Arama başlat", "alert", "#EF4444"),
+                playableItem(ID_SERVICE, "Opel Servis", "Haritada ara", "service", "#94A3B8"),
+                playableItem(ID_FUEL, "Akaryakıt", "Yakın istasyon", "fuel", "#F59E0B"),
+                playableItem(ID_ASSIST, "Yol Yardım", "444 67 35", "phone", "#E11D2E"),
+                playableItem(ID_OPEN_PHONE, "Kokpiti Aç", "Telefonda aç", "screen", "#E5E7EB")
             )
 
             FOLDER_SPECS -> mutableListOf(
-                playableItem(ID_SPEC_TIRES, "Ön 2.4 · Arka 2.2", "Lastik basıncı (bar)", "BAR", "#E11D2E"),
-                playableItem(ID_SPEC_SERVICE, "Periyodik Bakım", "15.000 km / 12 ay", "BAK", "#2563EB"),
-                playableItem(ID_SPEC_BRAKE, "Fren Hidroliği", "2 yılda bir kontrol", "FREN", "#F59E0B"),
-                playableItem(ID_SPEC_TUV, "TÜVTÜRK", "İlk muayene 3 yıl", "TÜV", "#4B5563")
+                playableItem(ID_SPEC_TIRES, "Ön 2.4 / Arka 2.2", "Lastik (bar)", "tire", "#E11D2E"),
+                playableItem(ID_SPEC_SERVICE, "15.000 km", "Periyodik bakım", "service", "#3B82F6"),
+                playableItem(ID_SPEC_BRAKE, "2 Yılda Bir", "Fren hidroliği", "alert", "#F59E0B"),
+                playableItem(ID_SPEC_TUV, "3 Yıl", "TÜVTÜRK", "info", "#94A3B8")
             )
 
             else -> mutableListOf()
@@ -523,35 +532,130 @@ class MokkaMediaBrowserService : MediaBrowserService() {
             .build()
     }
 
-    private fun drawTileIcon(badgeText: String, accentHex: String): Bitmap? {
+    private fun drawTileIcon(glyph: String, accentHex: String): Bitmap? {
+        val cacheKey = "$glyph|$accentHex"
+        tileIconCache[cacheKey]?.let { cached ->
+            if (!cached.isRecycled) return cached
+        }
         return try {
-            val size = 96
-            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565)
+            val size = 256
+            val cx = size / 2f
+            val cy = size / 2f
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
-            canvas.drawColor(Color.parseColor("#090A0D"))
-
             val accent = Color.parseColor(accentHex)
+
+            // Koyu GS kart arka planı
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#121419")
+            }
+            canvas.drawRoundRect(RectF(16f, 16f, size - 16f, size - 16f), 44f, 44f, bgPaint)
+
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 4f
-                color = accent
+                strokeWidth = 6f
+                color = Color.argb(180, Color.red(accent), Color.green(accent), Color.blue(accent))
             }
-            val rect = RectF(6f, 6f, size - 6f, size - 6f)
-            canvas.drawRoundRect(rect, 18f, 18f, borderPaint)
+            canvas.drawRoundRect(RectF(19f, 19f, size - 19f, size - 19f), 41f, 41f, borderPaint)
 
-            // İnce GS üst çizgisi
-            val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#E11D2E")
-            }
-            canvas.drawRoundRect(RectF(22f, 18f, size - 22f, 24f), 3f, 3f, barPaint)
+            // Üst GS vurgu çizgisi
+            val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
+            canvas.drawRoundRect(RectF(82f, 40f, size - 82f, 50f), 5f, 5f, barPaint)
 
-            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 11f
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
                 color = Color.parseColor("#F4F5F7")
-                textSize = if (badgeText.length >= 5) 19f else 24f
-                textAlign = Paint.Align.CENTER
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             }
-            canvas.drawText(badgeText, size / 2f, size / 2f + 12f, textPaint)
+            val accentStroke = Paint(stroke).apply { color = accent }
+            val fillWhite = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F4F5F7") }
+            val fillAccent = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
+
+            when (glyph) {
+                "speed" -> {
+                    val oval = RectF(cx - 58f, cy - 42f, cx + 58f, cy + 74f)
+                    canvas.drawArc(oval, 150f, 240f, false, stroke)
+                    canvas.drawArc(oval, 150f, 155f, false, accentStroke)
+                    canvas.drawLine(cx, cy + 16f, cx + 34f, cy - 18f, accentStroke)
+                    canvas.drawCircle(cx, cy + 16f, 10f, fillWhite)
+                }
+                "reset" -> {
+                    val oval = RectF(cx - 48f, cy - 36f, cx + 48f, cy + 60f)
+                    canvas.drawArc(oval, -50f, 290f, false, stroke)
+                    canvas.drawLine(cx + 32f, cy - 26f, cx + 56f, cy - 18f, accentStroke)
+                    canvas.drawLine(cx + 32f, cy - 26f, cx + 38f, cy - 52f, accentStroke)
+                }
+                "fuel" -> {
+                    canvas.drawRoundRect(RectF(cx - 38f, cy - 34f, cx + 18f, cy + 56f), 10f, 10f, stroke)
+                    canvas.drawRect(RectF(cx - 24f, cy - 20f, cx + 4f, cy + 6f), fillAccent)
+                    canvas.drawLine(cx + 18f, cy - 10f, cx + 38f, cy - 10f, stroke)
+                    canvas.drawLine(cx + 38f, cy - 10f, cx + 38f, cy + 36f, stroke)
+                    canvas.drawLine(cx - 48f, cy + 56f, cx + 28f, cy + 56f, stroke)
+                }
+                "service" -> {
+                    canvas.drawLine(cx - 36f, cy + 44f, cx + 30f, cy - 22f, stroke)
+                    canvas.drawCircle(cx + 32f, cy - 24f, 20f, stroke)
+                    canvas.drawCircle(cx + 36f, cy - 28f, 9f, fillAccent)
+                    canvas.drawCircle(cx - 36f, cy + 44f, 10f, fillWhite)
+                }
+                "phone" -> {
+                    canvas.drawRoundRect(RectF(cx - 26f, cy - 38f, cx + 26f, cy + 54f), 12f, 12f, stroke)
+                    canvas.drawCircle(cx, cy + 38f, 5f, fillAccent)
+                    canvas.drawLine(cx - 10f, cy - 22f, cx + 10f, cy - 22f, stroke)
+                }
+                "screen" -> {
+                    canvas.drawRoundRect(RectF(cx - 56f, cy - 26f, cx + 56f, cy + 46f), 12f, 12f, stroke)
+                    canvas.drawLine(cx - 24f, cy + 62f, cx + 24f, cy + 62f, accentStroke)
+                    canvas.drawLine(cx, cy + 46f, cx, cy + 62f, accentStroke)
+                    canvas.drawCircle(cx - 24f, cy + 10f, 10f, fillAccent)
+                    canvas.drawLine(cx + 4f, cy + 2f, cx + 34f, cy + 2f, stroke)
+                    canvas.drawLine(cx + 4f, cy + 22f, cx + 24f, cy + 22f, stroke)
+                }
+                "bolt" -> {
+                    val path = android.graphics.Path().apply {
+                        moveTo(cx + 8f, cy - 42f)
+                        lineTo(cx - 28f, cy + 14f)
+                        lineTo(cx + 2f, cy + 14f)
+                        lineTo(cx - 10f, cy + 58f)
+                        lineTo(cx + 30f, cy - 2f)
+                        lineTo(cx - 2f, cy - 2f)
+                        close()
+                    }
+                    canvas.drawPath(path, fillAccent)
+                }
+                "alert" -> {
+                    val path = android.graphics.Path().apply {
+                        moveTo(cx, cy - 36f)
+                        lineTo(cx + 50f, cy + 48f)
+                        lineTo(cx - 50f, cy + 48f)
+                        close()
+                    }
+                    canvas.drawPath(path, accentStroke)
+                    canvas.drawLine(cx, cy - 6f, cx, cy + 22f, stroke)
+                    canvas.drawCircle(cx, cy + 36f, 5f, fillWhite)
+                }
+                "tire" -> {
+                    canvas.drawCircle(cx, cy + 12f, 48f, stroke)
+                    canvas.drawCircle(cx, cy + 12f, 22f, accentStroke)
+                    canvas.drawCircle(cx, cy + 12f, 7f, fillWhite)
+                }
+                "grid" -> {
+                    val r = 12f
+                    canvas.drawRoundRect(RectF(cx - 42f, cy - 24f, cx - 10f, cy + 8f), r, r, fillWhite)
+                    canvas.drawRoundRect(RectF(cx + 10f, cy - 24f, cx + 42f, cy + 8f), r, r, fillAccent)
+                    canvas.drawRoundRect(RectF(cx - 42f, cy + 24f, cx - 10f, cy + 56f), r, r, fillWhite)
+                    canvas.drawRoundRect(RectF(cx + 10f, cy + 24f, cx + 42f, cy + 56f), r, r, fillWhite)
+                }
+                else -> {
+                    canvas.drawCircle(cx, cy + 12f, 46f, stroke)
+                    canvas.drawCircle(cx, cy - 10f, 6f, fillAccent)
+                    canvas.drawLine(cx, cy + 10f, cx, cy + 36f, stroke)
+                }
+            }
+
+            tileIconCache[cacheKey] = bmp
             bmp
         } catch (_: Exception) {
             null
@@ -562,14 +666,14 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         id: String,
         title: String,
         subtitle: String,
-        badge: String,
+        glyph: String,
         accentHex: String
     ): MediaBrowser.MediaItem {
         val desc = MediaDescription.Builder()
             .setMediaId(id)
             .setTitle(title)
             .setSubtitle(subtitle)
-            .setIconBitmap(drawTileIcon(badge, accentHex))
+            .setIconBitmap(drawTileIcon(glyph, accentHex))
             .build()
         return MediaBrowser.MediaItem(desc, MediaBrowser.MediaItem.FLAG_BROWSABLE)
     }
@@ -578,14 +682,14 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         id: String,
         title: String,
         subtitle: String,
-        badge: String,
+        glyph: String,
         accentHex: String
     ): MediaBrowser.MediaItem {
         val desc = MediaDescription.Builder()
             .setMediaId(id)
             .setTitle(title)
             .setSubtitle(subtitle)
-            .setIconBitmap(drawTileIcon(badge, accentHex))
+            .setIconBitmap(drawTileIcon(glyph, accentHex))
             .build()
         return MediaBrowser.MediaItem(desc, MediaBrowser.MediaItem.FLAG_PLAYABLE)
     }
@@ -595,6 +699,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         private const val CONTENT_STYLE_SUPPORTED = "android.media.browse.CONTENT_STYLE_SUPPORTED"
         private const val CONTENT_STYLE_BROWSABLE_HINT = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT"
         private const val CONTENT_STYLE_PLAYABLE_HINT = "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT"
+        private const val CONTENT_STYLE_SINGLE_ITEM_HINT = "android.media.browse.CONTENT_STYLE_SINGLE_ITEM_HINT"
         private const val CONTENT_STYLE_GRID_ITEM_HINT_VALUE = 2
         private const val ROOT_ID = "mokka_root"
         private const val FOLDER_ACTIONS = "folder_actions"

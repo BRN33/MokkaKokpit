@@ -252,14 +252,14 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
   ];
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* Primary Pure Panel Dual-Screen Split — tuned for 7-inch landscape & desktop */}
-      <section className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-stretch">
+      <section className="grid grid-cols-1 gap-4 md:grid-cols-12 items-stretch">
         {/* Left Display: Speedometer & Live Telemetry */}
-        <div className="lg:col-span-7 flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#121419] p-5 sm:p-6">
-          <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-white/[0.06] pb-3.5">
+        <div className="md:col-span-7 flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#121419] p-4 sm:p-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2.5 border-b border-white/[0.06] pb-3">
             <div>
-              <h1 className="font-display text-xl sm:text-3xl font-semibold tracking-tight text-white">
+              <h1 className="font-display text-lg sm:text-2xl font-semibold tracking-tight text-white">
                 Pure Panel Sürüş Ekranı
               </h1>
               <p className="mt-0.5 text-xs sm:text-sm text-[#9CA3AF] capitalize">
@@ -292,12 +292,13 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-12 items-center gap-5 py-3">
+          <div className="grid grid-cols-1 sm:grid-cols-12 items-center gap-4 py-2">
             <div className="sm:col-span-7 flex justify-center">
               <SpeedArcGauge
                 speedKmh={gps.speedKmh}
                 speedLimitKmh={profile.speedLimitAlertKmh}
                 mode={gps.mode}
+                compact
               />
             </div>
 
@@ -417,7 +418,7 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
         </div>
 
         {/* Right Display: Custom or Black & Red GS 2024 Opel Mokka Hero Card */}
-        <div className="lg:col-span-5 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#121419] flex flex-col justify-end min-h-[280px]">
+        <div className="car-hero-card md:col-span-5 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#121419] flex flex-col justify-end">
           {!heroImgFailed ? (
             <img
               src={heroImageSrc}
@@ -524,9 +525,9 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
       </section>
 
       {/* 4-Column Vehicle Status & Parking Strip */}
-      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3.5 md:grid-cols-4">
         {/* Park Spot */}
-        <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#121419] p-5">
+        <div className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#121419] p-4">
           <div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-[#9CA3AF]">Park Konumu</span>
@@ -689,8 +690,8 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
       </section>
 
       {/* Large Touch-Friendly Quick Actions */}
-      <section className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-stretch">
-        <div className="lg:col-span-8 rounded-2xl border border-white/[0.08] bg-[#121419] p-5 sm:p-6">
+      <section className="grid grid-cols-1 gap-4 md:grid-cols-12 items-stretch">
+        <div className="md:col-span-8 rounded-2xl border border-white/[0.08] bg-[#121419] p-4 sm:p-5">
           <div className="flex items-baseline justify-between gap-4">
             <h2 className="font-display text-xl font-semibold text-white">Hızlı Sürüş Kısayolları</h2>
             <button
@@ -727,7 +728,7 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('baglanti')}
-          className="lg:col-span-4 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#121419] p-6 text-left flex flex-col justify-end min-h-[200px] group cursor-pointer"
+          className="md:col-span-4 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#121419] p-5 text-left flex flex-col justify-end min-h-[168px] group cursor-pointer"
         >
           {!panelImgFailed && (
             <img
