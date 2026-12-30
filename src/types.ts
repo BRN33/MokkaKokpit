@@ -14,6 +14,7 @@ export interface VehicleProfile {
   servicePhone: string;
   insuranceNote: string;
   speedLimitAlertKmh: number;
+  customHeroImage?: string;
 }
 
 export interface ParkedSpot {

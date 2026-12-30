@@ -23,6 +23,7 @@ import android.view.WindowManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -54,6 +55,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private lateinit var webView: WebView
     private var pendingGeoOrigin: String? = null
     private var pendingGeoCallback: GeolocationPermissions.Callback? = null
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var fellBackToOffline = false
     private var askedInitialBluetooth = false
     private var isImmersive = true
@@ -97,6 +99,19 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     null
                 )
             }
+        }
+
+    private val fileChooserLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val callback = filePathCallback
+            filePathCallback = null
+            if (callback == null) return@registerForActivityResult
+            val uris = try {
+                WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+            } catch (_: Exception) {
+                null
+            }
+            callback.onReceiveValue(uris)
         }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -160,6 +175,50 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                                 Manifest.permission.ACCESS_COARSE_LOCATION
                             )
                         )
+                    }
+                }
+
+                override fun onShowFileChooser(
+                    view: WebView?,
+                    callback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    filePathCallback?.onReceiveValue(null)
+                    filePathCallback = callback
+
+                    val acceptTypes = fileChooserParams?.acceptTypes.orEmpty()
+                    val wantsImage = acceptTypes.any { it.contains("image", ignoreCase = true) }
+
+                    val intent = if (wantsImage) {
+                        Intent(Intent.ACTION_GET_CONTENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "image/*"
+                            putExtra(
+                                Intent.EXTRA_MIME_TYPES,
+                                arrayOf("image/jpeg", "image/png", "image/webp")
+                            )
+                        }
+                    } else {
+                        try {
+                            fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "*/*"
+                            }
+                        } catch (_: Exception) {
+                            Intent(Intent.ACTION_GET_CONTENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "*/*"
+                            }
+                        }
+                    }
+
+                    return try {
+                        fileChooserLauncher.launch(Intent.createChooser(intent, "Dosya Seç"))
+                        true
+                    } catch (_: Exception) {
+                        filePathCallback?.onReceiveValue(null)
+                        filePathCallback = null
+                        false
                     }
                 }
             }
@@ -280,6 +339,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     override fun onDestroy() {
+        filePathCallback?.onReceiveValue(null)
+        filePathCallback = null
         ioExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -467,9 +528,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun getCurrentVersionName(): String {
         return try {
             val info = packageManager.getPackageInfo(packageName, 0)
-            info.versionName ?: "1.7.1"
+            info.versionName ?: "1.7.2"
         } catch (_: Exception) {
-            "1.7.1"
+            "1.7.2"
         }
     }
 

@@ -348,6 +348,9 @@ export default function App() {
               wakeLock={wakeLock}
               onSaveParkedSpot={handleSaveParkedSpot}
               onClearParkedSpot={() => setParkedSpot(null)}
+              onChangeHeroImage={(dataUrl) =>
+                setProfile((prev) => ({...prev, customHeroImage: dataUrl}))
+              }
               onNavigate={navigateTo}
             />
           )}

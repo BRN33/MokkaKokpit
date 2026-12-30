@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   BatteryCharging,
+  Camera,
   Car,
   LocateFixed,
   MapPin,
@@ -41,6 +42,7 @@ interface CockpitViewProps {
   };
   onSaveParkedSpot: (note: string) => void;
   onClearParkedSpot: () => void;
+  onChangeHeroImage: (dataUrl: string | undefined) => void;
   onNavigate: (tab: TabId) => void;
 }
 
@@ -73,6 +75,7 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
   wakeLock,
   onSaveParkedSpot,
   onClearParkedSpot,
+  onChangeHeroImage,
   onNavigate,
 }) => {
   const [clock, setClock] = useState(() => new Date());
@@ -80,7 +83,80 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
   const [showParkForm, setShowParkForm] = useState(false);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [panelImgFailed, setPanelImgFailed] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoMsg, setPhotoMsg] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
+  const heroFileInputRef = useRef<HTMLInputElement | null>(null);
   const autoGpsTriedRef = useRef(false);
+
+  const heroImageSrc =
+    profile.customHeroImage && profile.customHeroImage.startsWith('data:image/jpeg;base64,')
+      ? profile.customHeroImage
+      : MOKKA_IMAGES.heroStudio;
+
+  useEffect(() => {
+    setHeroImgFailed(false);
+  }, [heroImageSrc]);
+
+  const handleHeroFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+    if (!allowedTypes.has(file.type)) {
+      setPhotoMsg({type: 'err', text: 'Lütfen yalnızca JPG, PNG veya WebP fotoğraf seçin.'});
+      window.setTimeout(() => setPhotoMsg(null), 4000);
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      setPhotoMsg({type: 'err', text: 'Fotoğraf boyutu çok büyük (en fazla 15 MB).'});
+      window.setTimeout(() => setPhotoMsg(null), 4000);
+      return;
+    }
+
+    setPhotoBusy(true);
+    setPhotoMsg(null);
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('DECODE_FAIL'));
+        el.src = objectUrl;
+      });
+
+      const compress = (maxSide: number, quality: number): string => {
+        const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+        const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+        const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('NO_CANVAS');
+        ctx.drawImage(img, 0, 0, w, h);
+        return canvas.toDataURL('image/jpeg', quality);
+      };
+
+      let dataUrl = compress(1280, 0.82);
+      if (dataUrl.length > 600_000) {
+        dataUrl = compress(960, 0.68);
+      }
+      if (!dataUrl.startsWith('data:image/jpeg;base64,') || dataUrl.length > 750_000) {
+        throw new Error('TOO_LARGE');
+      }
+
+      onChangeHeroImage(dataUrl);
+      setHeroImgFailed(false);
+      setPhotoMsg({type: 'ok', text: 'Fotoğrafınız bu cihaza kaydedildi.'});
+    } catch {
+      setPhotoMsg({type: 'err', text: 'Fotoğraf işlenemedi. Farklı bir görsel deneyin.'});
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+      setPhotoBusy(false);
+      window.setTimeout(() => setPhotoMsg(null), 3500);
+    }
+  };
 
   useEffect(() => {
     const t = window.setInterval(() => setClock(new Date()), 1000);
@@ -340,12 +416,16 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
           </div>
         </div>
 
-        {/* Right Display: Black & Red GS 2024 Opel Mokka Hero Card */}
+        {/* Right Display: Custom or Black & Red GS 2024 Opel Mokka Hero Card */}
         <div className="lg:col-span-5 relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#121419] flex flex-col justify-end min-h-[280px]">
           {!heroImgFailed ? (
             <img
-              src={MOKKA_IMAGES.heroStudio}
-              alt="2024 Opel Mokka GS siyah ve kırmızı çıtalı stüdyo görünümü"
+              src={heroImageSrc}
+              alt={
+                profile.customHeroImage
+                  ? 'Kullanıcının seçtiği araç fotoğrafı'
+                  : '2024 Opel Mokka GS siyah ve kırmızı çıtalı stüdyo görünümü'
+              }
               referrerPolicy="no-referrer"
               onError={() => setHeroImgFailed(true)}
               className="absolute inset-0 h-full w-full object-cover object-center"
@@ -356,6 +436,57 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
             </div>
           )}
           <div className="absolute inset-0 bg-gradient-to-t from-[#090A0D] via-[#090A0D]/55 to-transparent" />
+
+          {/* Top-right compact photo picker controls (kept off-center so car stays clear) */}
+          <div
+            data-no-swipe
+            className="absolute top-3 right-3 z-10 flex items-center gap-2"
+          >
+            {profile.customHeroImage && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeHeroImage(undefined);
+                  setPhotoMsg({type: 'ok', text: 'Varsayılan Mokka görseline dönüldü.'});
+                  window.setTimeout(() => setPhotoMsg(null), 3000);
+                }}
+                aria-label="Varsayılan fotoğrafa dön"
+                title="Varsayılan fotoğrafa dön"
+                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-white/15 bg-[#090A0D]/75 text-[#E5E7EB] backdrop-blur-md hover:border-[#E11D2E]/60 hover:text-white transition-colors cursor-pointer"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => heroFileInputRef.current?.click()}
+              disabled={photoBusy}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/15 bg-[#090A0D]/75 px-3 py-2 text-xs font-medium text-white backdrop-blur-md hover:border-[#E11D2E] hover:bg-[#E11D2E] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Camera className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{photoBusy ? 'Kaydediliyor...' : 'Fotoğraf Değiştir'}</span>
+            </button>
+            <input
+              ref={heroFileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(e) => void handleHeroFileSelect(e)}
+              className="hidden"
+            />
+          </div>
+
+          {photoMsg && (
+            <p
+              role="status"
+              className={`absolute top-15 right-3 left-3 z-10 rounded-xl border px-3 py-2 text-xs backdrop-blur-md ${
+                photoMsg.type === 'ok'
+                  ? 'border-[#22C55E]/40 bg-[#090A0D]/85 text-[#86EFAC]'
+                  : 'border-[#E11D2E]/50 bg-[#090A0D]/90 text-[#FCA5A5]'
+              }`}
+            >
+              {photoMsg.text}
+            </p>
+          )}
 
           <div className="relative p-5 sm:p-6">
             <p className="text-xs font-medium text-[#FF6B78]">

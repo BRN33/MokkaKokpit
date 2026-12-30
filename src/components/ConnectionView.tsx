@@ -296,6 +296,12 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
           servicePhone: cleanStr(parsed.profile.servicePhone, 30),
           insuranceNote: cleanStr(parsed.profile.insuranceNote, 160),
           speedLimitAlertKmh: Math.round(cleanNum(parsed.profile.speedLimitAlertKmh, 30, 240, 130)),
+          customHeroImage:
+            typeof parsed.profile.customHeroImage === 'string' &&
+            parsed.profile.customHeroImage.startsWith('data:image/jpeg;base64,') &&
+            parsed.profile.customHeroImage.length < 750_000
+              ? parsed.profile.customHeroImage
+              : undefined,
         },
         parkedSpot:
           parsed.parkedSpot && typeof parsed.parkedSpot === 'object'
@@ -688,7 +694,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
                 Android Auto APK Projesini İndir (.zip)
               </h3>
               <p className="text-xs leading-relaxed text-[#9AA4B2] max-w-2xl">
-                v1.7.1 paketi; sürükle-bırak sıralama, izin sonrası otomatik GPS başlatma, yakıt birim fiyat/tüketim tablosu, uygulama içi güncelleme kontrolü ve siyah-kırmızı GS temayı içerir.
+                v1.7.2 paketi; galeriden özel araç fotoğrafı seçme, sürükle-bırak sıralama, izin sonrası otomatik GPS başlatma, yakıt birim fiyat/tüketim tablosu, uygulama içi güncelleme kontrolü ve siyah-kırmızı GS temayı içerir.
               </p>
             </div>
             <button
