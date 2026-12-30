@@ -694,7 +694,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
                 Android Auto APK Projesini İndir (.zip)
               </h3>
               <p className="text-xs leading-relaxed text-[#9AA4B2] max-w-2xl">
-                v1.7.2 paketi; galeriden özel araç fotoğrafı seçme, sürükle-bırak sıralama, izin sonrası otomatik GPS başlatma, yakıt birim fiyat/tüketim tablosu, uygulama içi güncelleme kontrolü ve siyah-kırmızı GS temayı içerir.
+                v1.7.3 paketi; doğrulanmış sabit APK imzası, galeriden özel araç fotoğrafı seçme, sürükle-bırak sıralama, izin sonrası otomatik GPS başlatma, yakıt birim fiyat/tüketim tablosu ve siyah-kırmızı GS temayı içerir.
               </p>
             </div>
             <button

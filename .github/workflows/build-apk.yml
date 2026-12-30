@@ -68,7 +68,7 @@ jobs:
             "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
           fi
 
-      - name: Sabit imza anahtarını hazırla (Release veya Debug Secret)
+      - name: Sabit imza anahtarını hazırla ve doğrula (Release veya Debug Secret)
         id: signing
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -77,20 +77,42 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
+          set -euo pipefail
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_KEYSTORE_PASSWORD" ] && [ -n "$RELEASE_KEY_ALIAS" ] && [ -n "$RELEASE_KEY_PASSWORD" ]; then
             KEY_PATH="$RUNNER_TEMP/mokka-release.jks"
-            echo "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEY_PATH"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -cd 'A-Za-z0-9+/=' | base64 -d > "$KEY_PATH"
+            EXP_SHA=$(LANG=C keytool -list -v -keystore "$KEY_PATH" -storepass "$RELEASE_KEYSTORE_PASSWORD" -alias "$RELEASE_KEY_ALIAS" \
+              | grep -i "SHA256:" | head -n1 | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
+            if [ -z "$EXP_SHA" ]; then
+              echo "::error::RELEASE_KEYSTORE_BASE64 doğrulandı ancak SHA-256 özeti okunamadı."
+              exit 1
+            fi
             echo "RELEASE_KEYSTORE_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+            echo "expected_sha256=$EXP_SHA" >> "$GITHUB_OUTPUT"
             echo "mode=release" >> "$GITHUB_OUTPUT"
             echo "persistent=true" >> "$GITHUB_OUTPUT"
-            echo "Sabit RELEASE keystore yüklendi."
+            echo "Sabit RELEASE keystore doğrulandı. Beklenen SHA-256: $EXP_SHA"
           elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            KEY_PATH="$RUNNER_TEMP/mokka-debug.keystore"
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -cd 'A-Za-z0-9+/=' | base64 -d > "$KEY_PATH"
             mkdir -p "$HOME/.android"
-            echo "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$HOME/.android/debug.keystore"
+            cp -f "$KEY_PATH" "$HOME/.android/debug.keystore"
+            EXP_SHA=$(LANG=C keytool -list -v -keystore "$KEY_PATH" -storepass android -alias androiddebugkey \
+              | grep -i "SHA256:" | head -n1 | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
+            if [ -z "$EXP_SHA" ]; then
+              echo "::error::DEBUG_KEYSTORE_BASE64 geçerli bir debug keystore değil veya şifre/alias uyumsuz."
+              exit 1
+            fi
+            echo "DEBUG_KEYSTORE_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+            echo "DEBUG_KEYSTORE_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "DEBUG_KEY_ALIAS=androiddebugkey" >> "$GITHUB_ENV"
+            echo "DEBUG_KEY_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "expected_sha256=$EXP_SHA" >> "$GITHUB_OUTPUT"
             echo "mode=debug" >> "$GITHUB_OUTPUT"
             echo "persistent=true" >> "$GITHUB_OUTPUT"
-            echo "Sabit DEBUG keystore yüklendi."
+            echo "Sabit DEBUG keystore doğrulandı. Beklenen SHA-256: $EXP_SHA"
           else
+            echo "expected_sha256=" >> "$GITHUB_OUTPUT"
             echo "mode=debug" >> "$GITHUB_OUTPUT"
             echo "persistent=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Sabit imza anahtarı (DEBUG_KEYSTORE_BASE64 veya RELEASE_KEYSTORE_BASE64) tanımlı değil. Eski uygulamayı silmeden güncelleme yapabilmek için README'deki tek adımlık imza ayarını yapın."
@@ -119,19 +141,25 @@ jobs:
       - name: APK bilgilerini ve imza özetini doğrula
         id: apk_meta
         run: |
+          set -euo pipefail
           VER=$(grep -oE 'versionName\s*=\s*"[^"]+"' android-auto-app/app/build.gradle.kts | head -n1 | cut -d'"' -f2)
           BUILD_TIME=$(date -u +"%Y-%m-%d %H:%M UTC")
-          TAG="v${VER:-1.7.0}-b${GITHUB_RUN_NUMBER}"
+          TAG="v${VER:-1.7.3}-b${GITHUB_RUN_NUMBER}"
           APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           CERT_SHA256="bilinmiyor"
           if [ -x "$APKSIGNER" ]; then
-            CERT_SHA256=$("$APKSIGNER" verify --print-certs MokkaKokpit.apk | grep -i "SHA-256 digest" | head -n1 | awk -F': ' '{print $2}')
+            CERT_SHA256=$("$APKSIGNER" verify --print-certs MokkaKokpit.apk | grep -i "SHA-256 digest" | head -n1 | awk -F': ' '{print $2}' | tr -d ':' | tr 'A-F' 'a-f' | tr -d '[:space:]')
           fi
-          echo "version=${VER:-1.7.0}" >> "$GITHUB_OUTPUT"
+          EXP_SHA="${{ steps.signing.outputs.expected_sha256 }}"
+          if [ -n "$EXP_SHA" ] && [ "$CERT_SHA256" != "$EXP_SHA" ]; then
+            echo "::error::APK imza özeti ($CERT_SHA256) beklenen sabit anahtar özeti ($EXP_SHA) ile eşleşmiyor!"
+            exit 1
+          fi
+          echo "version=${VER:-1.7.3}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "build_time=${BUILD_TIME}" >> "$GITHUB_OUTPUT"
           echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
-          echo "Signing SHA-256: ${CERT_SHA256}"
+          echo "Signing SHA-256 verified: ${CERT_SHA256}"
 
       - name: Release notu oluştur
         id: release_note

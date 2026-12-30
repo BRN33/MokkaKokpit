@@ -528,9 +528,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun getCurrentVersionName(): String {
         return try {
             val info = packageManager.getPackageInfo(packageName, 0)
-            info.versionName ?: "1.7.2"
+            info.versionName ?: "1.7.3"
         } catch (_: Exception) {
-            "1.7.2"
+            "1.7.3"
         }
     }
 

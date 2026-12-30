@@ -11,8 +11,8 @@ android {
         applicationId = "com.mokka.kokpit"
         minSdk = 24
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.7.2"
+        versionCode = 11
+        versionName = "1.7.3"
     }
 
     val releaseKeystorePath = System.getenv("RELEASE_KEYSTORE_PATH")
@@ -24,7 +24,18 @@ android {
         !releaseKeyAlias.isNullOrBlank() &&
         !releaseKeyPass.isNullOrBlank()
 
+    val debugKeystorePath = System.getenv("DEBUG_KEYSTORE_PATH")
+    val hasCustomDebugSigning = !debugKeystorePath.isNullOrBlank() && file(debugKeystorePath).exists()
+
     signingConfigs {
+        if (hasCustomDebugSigning) {
+            getByName("debug") {
+                storeFile = file(debugKeystorePath!!)
+                storePassword = System.getenv("DEBUG_KEYSTORE_PASSWORD") ?: "android"
+                keyAlias = System.getenv("DEBUG_KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword = System.getenv("DEBUG_KEY_PASSWORD") ?: "android"
+            }
+        }
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = file(releaseKeystorePath!!)
@@ -36,6 +47,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (hasCustomDebugSigning) {
+                signingConfig = signingConfigs.getByName("debug")
+            }
+        }
         release {
             isMinifyEnabled = false
             if (hasReleaseSigning) {
