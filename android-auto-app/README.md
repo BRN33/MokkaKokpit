@@ -1,22 +1,26 @@
-# Mokka Kokpit — Android Auto APK Projesi
+# Mokka Kokpit — Android Auto & Telefon APK Projesi
 
-Bu klasör, **2024 Opel Mokka** için hazırlanmış **çevrimdışı telefon uygulaması + Android Auto (`CarAppService`)** Kotlin projesidir.
-Mokka Kokpit web uygulamasının tamamı `app/src/main/assets/www/` içine gömülüdür; böylece APK internetsiz bile çalışır.
+Bu klasör, **2024 Opel Mokka** için hazırlanmış **çevrimdışı yedekli WebView + yerel Bluetooth + sensör köprüsü + uygulama içi güncelleme kontrolü + Android Auto (`MediaBrowserService`)** Kotlin projesidir.
 
-## APK Dosyasını Oluşturma (2 Yöntem)
+## Hazır APK İndir
+Derleme yapmak istemiyorsanız deponun **Releases** (`releases/latest`) sayfasından **`MokkaKokpit.apk`** dosyasını doğrudan indirip kurabilirsiniz.
 
-### Yöntem 1: Bilgisayara Hiçbir Şey Kurmadan (GitHub Actions — Önerilen, ~2 Dakika)
-1. [github.com](https://github.com) üzerinde yeni ve ücretsiz (isterseniz *Private*) bir depo (repository) oluşturun.
-2. Bu ZIP içindeki **tüm dosya ve klasörleri** (`.github/workflows/build-apk.yml` dahil!) depoya yükleyin.
-3. Depoda **Actions** sekmesine girin → **Mokka Kokpit APK Derle** çalışmasını açın (otomatik başlar).
-4. İşlem bitince (yeşil tik) sayfanın en altındaki **Artifacts → MokkaKokpit-debug-apk** bağlantısından **`app-debug.apk`** dosyasını telefonunuza indirin.
+## Kendiniz Derlemek İsterseniz
+### Yöntem 1: GitHub Actions (Önerilen)
+1. Depoyu fork'layın veya kendi GitHub deponuza yükleyin (`.github/workflows/build-apk.yml` dahil).
+2. **İsteğe bağlı ama önerilir:** Güncellemelerin eski uygulamayı silmeden kurulabilmesi için ana dizindeki `README.md` dosyasında anlatılan **Sabit İmza Anahtarı** secret'larını (`RELEASE_KEYSTORE_*` veya `DEBUG_KEYSTORE_BASE64`) tanımlayın.
+3. **Actions** sekmesinde iş bitince **Releases** bölümünden imzalı `MokkaKokpit.apk` dosyasını indirin.
 
-### Yöntem 2: Bilgisayarda Android Studio ile
-1. Android Studio'yu açın ve bu klasörü (`android-auto-app`) proje olarak seçin.
-2. Gradle senkronizasyonu bitince üst menüden **Build → Build Bundle(s) / APK(s) → Build APK(s)** seçin.
-3. Oluşan `app/build/outputs/apk/debug/app-debug.apk` dosyasını telefonunuza kopyalayıp kurun.
+### Yöntem 2: Android Studio
+1. Android Studio ile doğrudan bu klasörü (`android-auto-app`) açın.
+2. Gradle senkronizasyonu bitince **Build → Build Bundle(s) / APK(s) → Build APK(s)** seçin.
+3. Oluşan `app/build/outputs/apk/debug/app-debug.apk` dosyasını telefonunuza kurun.
 
-## Telefona ve 2024 Opel Mokka Android Auto'ya Kurulum
-1. `app-debug.apk` dosyasına dokunun ve gerekirse "Bilinmeyen uygulamaları yükle" iznini onaylayın.
-2. Android Auto **Geliştirici Ayarları** bölümünde **Bilinmeyen kaynaklar** işaretli olduğu için (zaten açmışsınız) telefonunuzu 2024 Mokka'ya USB-C kablo veya Bluetooth/kablosuz Android Auto ile bağlayın.
-3. Mokka Pure Panel uygulama çekmecesinde **Mokka Kokpit** simgesi görünecektir.
+## Android Auto Kurulumu
+1. Telefonda **Android Auto → Ayarlar → Geliştirici Ayarları → Bilinmeyen kaynaklar** seçeneğini açın.
+2. **Başlatıcıyı özelleştir** listesinden **Mokka Kokpit**'i işaretleyin.
+3. Uygulama açılışta **Konum** ve **Bluetooth** izinlerini sırayla ister; izinler verildikten sonra Android Auto bağlantısında canlı GPS hız kadranı otomatik başlar.
+
+## Güvenlik Notu
+- `allowBackup="false"`, `usesCleartextTraffic="false"` ve kapalı WebView dosya erişimi aktiftir.
+- İmzalı anahtar dosyaları (`.jks`, `.keystore`) asla repoya eklenmemelidir.

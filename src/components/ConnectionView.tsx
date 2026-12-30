@@ -23,12 +23,25 @@ interface AndroidBridgeLike {
   isNativeAndroid: () => boolean;
   getAppVersion?: () => string;
   openReleasesPage?: () => void;
+  checkForUpdate?: () => void;
+  downloadAndInstallUpdate?: (url: string) => void;
   hasBluetoothPermission: () => boolean;
   requestBluetoothPermission: () => void;
   isBluetoothEnabled: () => boolean;
   getPairedDevicesJson: () => string;
   openBluetoothSettings: () => void;
   openAndroidAutoSettings: () => void;
+}
+
+interface UpdateStatusDetail {
+  state: 'idle' | 'checking' | 'available' | 'uptodate' | 'downloading' | 'installing' | 'permission_required' | 'error';
+  currentVersion?: string;
+  latestVersion?: string;
+  releaseName?: string;
+  notes?: string;
+  downloadUrl?: string;
+  progress?: number;
+  message?: string;
 }
 
 interface BluetoothNavigatorLike {
@@ -66,6 +79,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
   const [zipDownloading, setZipDownloading] = useState(false);
   const [zipStatus, setZipStatus] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatusDetail>({state: 'idle'});
 
   const loadNativePairedDevices = useCallback(() => {
     if (!nativeBridge) return;
@@ -111,8 +125,35 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
       }
     };
     window.addEventListener('mokka-bt-permission-updated', onPermUpdated);
-    return () => window.removeEventListener('mokka-bt-permission-updated', onPermUpdated);
+    const onUpdateStatus = (ev: Event) => {
+      const detail = (ev as CustomEvent<UpdateStatusDetail>).detail;
+      if (detail && typeof detail.state === 'string') {
+        setUpdateStatus(detail);
+      }
+    };
+    window.addEventListener('mokka-update-status', onUpdateStatus);
+    return () => {
+      window.removeEventListener('mokka-bt-permission-updated', onPermUpdated);
+      window.removeEventListener('mokka-update-status', onUpdateStatus);
+    };
   }, [loadNativePairedDevices, nativeBridge]);
+
+  const handleCheckUpdate = () => {
+    if (nativeBridge?.checkForUpdate) {
+      setUpdateStatus({state: 'checking'});
+      nativeBridge.checkForUpdate();
+      return;
+    }
+    nativeBridge?.openReleasesPage?.();
+  };
+
+  const handleDownloadUpdate = () => {
+    if (updateStatus.downloadUrl && nativeBridge?.downloadAndInstallUpdate) {
+      nativeBridge.downloadAndInstallUpdate(updateStatus.downloadUrl);
+    } else {
+      nativeBridge?.openReleasesPage?.();
+    }
+  };
 
   const handleDownloadZip = async () => {
     setZipStatus(null);
@@ -217,15 +258,119 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setBackupMsg('Yedek dosyası çok büyük (en fazla 2 MB).');
+      e.target.value = '';
+      return;
+    }
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as MokkaBackupPayload;
-      if (!parsed.profile || !Array.isArray(parsed.maintenance) || !Array.isArray(parsed.fuelLogs)) {
+      const parsed = JSON.parse(text) as Partial<MokkaBackupPayload>;
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        !parsed.profile ||
+        typeof parsed.profile !== 'object' ||
+        !Array.isArray(parsed.maintenance) ||
+        !Array.isArray(parsed.fuelLogs)
+      ) {
         setBackupMsg('Geçersiz yedek dosyası formatı.');
         return;
       }
-      onImportBackup(parsed);
-      setBackupMsg('Araç verileri başarıyla geri yüklendi.');
+      const cleanStr = (v: unknown, max = 120) => (typeof v === 'string' ? v.slice(0, max) : '');
+      const cleanNum = (v: unknown, min: number, max: number, fallback: number) =>
+        typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+
+      const safePayload: MokkaBackupPayload = {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        profile: {
+          model: cleanStr(parsed.profile.model, 80) || '2024 Opel Mokka',
+          trim: cleanStr(parsed.profile.trim, 80),
+          powertrain: parsed.profile.powertrain === 'elektrik' ? 'elektrik' : 'benzin',
+          plate: cleanStr(parsed.profile.plate, 24),
+          color: cleanStr(parsed.profile.color, 60),
+          odometerKm: Math.round(cleanNum(parsed.profile.odometerKm, 0, 2_000_000, 0)),
+          frontTireBar: cleanStr(parsed.profile.frontTireBar, 10) || '2.4',
+          rearTireBar: cleanStr(parsed.profile.rearTireBar, 10) || '2.2',
+          servicePhone: cleanStr(parsed.profile.servicePhone, 30),
+          insuranceNote: cleanStr(parsed.profile.insuranceNote, 160),
+          speedLimitAlertKmh: Math.round(cleanNum(parsed.profile.speedLimitAlertKmh, 30, 240, 130)),
+        },
+        parkedSpot:
+          parsed.parkedSpot && typeof parsed.parkedSpot === 'object'
+            ? {
+                lat: typeof parsed.parkedSpot.lat === 'number' ? parsed.parkedSpot.lat : null,
+                lng: typeof parsed.parkedSpot.lng === 'number' ? parsed.parkedSpot.lng : null,
+                note: cleanStr(parsed.parkedSpot.note, 120),
+                savedAt: cleanStr(parsed.parkedSpot.savedAt, 40) || new Date().toISOString(),
+                accuracyM:
+                  typeof parsed.parkedSpot.accuracyM === 'number' ? parsed.parkedSpot.accuracyM : null,
+              }
+            : null,
+        fuelLogs: parsed.fuelLogs
+          .filter((item) => item && typeof item === 'object')
+          .slice(0, 1000)
+          .map((item, idx) => ({
+            id: cleanStr(item.id, 40) || `fuel-${idx}`,
+            date: cleanStr(item.date, 20),
+            odometerKm: Math.round(cleanNum(item.odometerKm, 0, 2_000_000, 0)),
+            amount: cleanNum(item.amount, 0, 500, 0),
+            totalCost: cleanNum(item.totalCost, 0, 1_000_000, 0),
+            station: cleanStr(item.station, 80),
+            fullTank: Boolean(item.fullTank),
+          })),
+        maintenance: parsed.maintenance
+          .filter((item) => item && typeof item === 'object')
+          .slice(0, 200)
+          .map((item, idx) => ({
+            id: cleanStr(item.id, 40) || `mnt-${idx}`,
+            title: cleanStr(item.title, 100),
+            category:
+              item.category === 'lastik' || item.category === 'guvenlik' || item.category === 'evrak'
+                ? item.category
+                : 'periyodik',
+            intervalKm:
+              typeof item.intervalKm === 'number' && Number.isFinite(item.intervalKm)
+                ? Math.round(item.intervalKm)
+                : undefined,
+            lastDoneKm:
+              typeof item.lastDoneKm === 'number' && Number.isFinite(item.lastDoneKm)
+                ? Math.round(item.lastDoneKm)
+                : undefined,
+            dueDate: item.dueDate ? cleanStr(item.dueDate, 20) : undefined,
+            lastDoneDate: item.lastDoneDate ? cleanStr(item.lastDoneDate, 20) : undefined,
+            notes: cleanStr(item.notes, 240),
+            completed: Boolean(item.completed),
+          })),
+        destinations: Array.isArray(parsed.destinations)
+          ? parsed.destinations
+              .filter((d) => d && typeof d === 'object')
+              .slice(0, 100)
+              .map((d, idx) => ({
+                id: cleanStr(d.id, 40) || `dest-${idx}`,
+                name: cleanStr(d.name, 80),
+                address: cleanStr(d.address, 200),
+                category:
+                  d.category === 'ev' || d.category === 'is' || d.category === 'servis'
+                    ? d.category
+                    : 'favori',
+              }))
+          : [],
+        contacts: Array.isArray(parsed.contacts)
+          ? parsed.contacts
+              .filter((c) => c && typeof c === 'object')
+              .slice(0, 100)
+              .map((c, idx) => ({
+                id: cleanStr(c.id, 40) || `cnt-${idx}`,
+                name: cleanStr(c.name, 80),
+                role: cleanStr(c.role, 80),
+                phone: cleanStr(c.phone, 30).replace(/[^\d+\-*#\s]/g, ''),
+              }))
+          : [],
+      };
+      onImportBackup(safePayload);
+      setBackupMsg('Araç verileri güvenli şekilde geri yüklendi.');
     } catch {
       setBackupMsg('Yedek dosyası okunamadı.');
     } finally {
@@ -331,9 +476,62 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
             </div>
             <p className="mt-3 text-sm leading-relaxed text-[#CBD2DC]">
               {nativeBridge
-                ? `Mokka Kokpit cihazınızda yerel Android uygulaması (APK${nativeBridge.getAppVersion ? ` v${nativeBridge.getAppVersion()}` : ''}) olarak çalışıyor. Arayüz güncellemeleri internet varken otomatik alınır, internet yokken gömülü sürüm kullanılır.`
+                ? `Mokka Kokpit cihazınızda yerel Android uygulaması (APK${nativeBridge.getAppVersion ? ` v${nativeBridge.getAppVersion()}` : ''}) olarak çalışıyor. Tüm araç verileriniz yalnızca bu cihazda saklanır.`
                 : 'Bu kokpiti ana ekranınıza kurduğunuzda tarayıcı çubuğu gizlenir, tam ekran yatay/dikey sürüş modunda açılır ve otopark/tünel gibi internet olmayan yerlerde çalışmaya devam eder.'}
             </p>
+
+            {nativeBridge && updateStatus.state !== 'idle' && (
+              <div className="mt-4 rounded-xl border border-white/10 bg-[#181B22] p-3.5 text-xs space-y-2">
+                {updateStatus.state === 'checking' && (
+                  <p className="text-[#CBD2DC]">GitHub Releases üzerinden yeni sürüm kontrol ediliyor...</p>
+                )}
+                {updateStatus.state === 'uptodate' && (
+                  <p className="text-[#22C55E]">
+                    Uygulamanız güncel (v{updateStatus.currentVersion || nativeBridge.getAppVersion?.() || '1.7.0'}).
+                  </p>
+                )}
+                {updateStatus.state === 'available' && (
+                  <div className="space-y-2">
+                    <p className="font-semibold text-white">
+                      Yeni sürüm hazır: {updateStatus.latestVersion}
+                    </p>
+                    <p className="text-[#9CA3AF]">
+                      Mevcut sürüm: v{updateStatus.currentVersion}. İndirip doğrudan üzerine kurabilirsiniz.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleDownloadUpdate}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-[#E11D2E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F43F4E] cursor-pointer"
+                    >
+                      <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>İndir ve Güncelle</span>
+                    </button>
+                  </div>
+                )}
+                {updateStatus.state === 'downloading' && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[#E5E7EB]">
+                      <span>APK indiriliyor...</span>
+                      <span className="font-mono tabular-nums">%{updateStatus.progress ?? 0}</span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className="h-full bg-[#E11D2E] transition-all"
+                        style={{width: `${Math.min(100, Math.max(0, updateStatus.progress ?? 0))}%`}}
+                      />
+                    </div>
+                  </div>
+                )}
+                {updateStatus.state === 'installing' && (
+                  <p className="text-[#22C55E]">
+                    APK doğrulandı, Android yükleyicisi açılıyor...
+                  </p>
+                )}
+                {(updateStatus.state === 'permission_required' || updateStatus.state === 'error') && (
+                  <p className="text-[#FCA5A5]">{updateStatus.message || 'Güncelleme tamamlanamadı.'}</p>
+                )}
+              </div>
+            )}
           </div>
           <div className="mt-6 flex flex-wrap gap-3">
             {nativeBridge ? (
@@ -346,16 +544,21 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
                   <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>Android Auto Ayarları</span>
                 </button>
-                {nativeBridge.openReleasesPage && (
-                  <button
-                    type="button"
-                    onClick={() => nativeBridge.openReleasesPage?.()}
-                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.05] px-4 py-3 text-sm font-medium text-white hover:bg-white/[0.1] transition-colors cursor-pointer"
-                  >
-                    <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>Yeni APK Kontrol Et</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={handleCheckUpdate}
+                  disabled={updateStatus.state === 'checking' || updateStatus.state === 'downloading'}
+                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.05] px-4 py-3 text-sm font-medium text-white hover:bg-white/[0.1] disabled:opacity-60 transition-colors cursor-pointer"
+                >
+                  <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {updateStatus.state === 'checking'
+                      ? 'Kontrol Ediliyor...'
+                      : updateStatus.state === 'downloading'
+                        ? 'İndiriliyor...'
+                        : 'Güncellemeyi Kontrol Et'}
+                  </span>
+                </button>
               </>
             ) : (
               <PWAInstallButton variant="panel" />
@@ -485,7 +688,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
                 Android Auto APK Projesini İndir (.zip)
               </h3>
               <p className="text-xs leading-relaxed text-[#9AA4B2] max-w-2xl">
-                v1.6.0 paketi; siyah-kırmızı GS tema ve ikonları, 7 inç tam ekran uyumu, açılışta otomatik konum izni, canlı hız kadranı, sensör köprüsü ve çevrimdışı yedeği içerir.
+                v1.7.0 paketi; uygulama içi otomatik güncelleme kontrolü, doğrulanmış APK yükleyici, sabit imza desteği, siyah-kırmızı GS tema, 7 inç tam ekran modu ve yerel sensör köprüsünü içerir.
               </p>
             </div>
             <button

@@ -6,3 +6,20 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Gizlilik: kişisel sohbet ekleri / fotoğraflar asla depoya gönderilmez
+public/assets/aistudio/
+.aistudio/
+
+# Android güvenlik & yerel yapılandırma dosyaları (imza anahtarları asla paylaşılmaz)
+*.jks
+*.keystore
+*.p12
+*.pem
+local.properties
+android-auto-app/local.properties
+android-auto-app/.gradle/
+android-auto-app/**/build/
+android-auto-app/.idea/
+android-auto-app/app/src/main/assets/www/
+MokkaKokpit.apk

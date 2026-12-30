@@ -200,7 +200,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <a
-                    href={`tel:${contact.phone.replace(/\s+/g, '')}`}
+                    href={`tel:${contact.phone.replace(/[^\d+*#]/g, '')}`}
                     className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#22C55E] px-3.5 py-2 text-xs font-semibold text-[#0B0D10] hover:bg-[#16A34A] transition-colors whitespace-nowrap"
                   >
                     <Phone className="h-3.5 w-3.5" aria-hidden="true" />

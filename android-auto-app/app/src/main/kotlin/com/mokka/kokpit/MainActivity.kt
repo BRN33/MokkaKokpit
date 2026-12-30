@@ -33,12 +33,18 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -48,11 +54,17 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var pendingGeoOrigin: String? = null
     private var pendingGeoCallback: GeolocationPermissions.Callback? = null
     private var fellBackToOffline = false
+    private var askedInitialBluetooth = false
+    private var isImmersive = true
+    private var isUpdating = false
+
     private var sensorManager: SensorManager? = null
     private var accelSensor: Sensor? = null
     private var isLinearAccel = false
     @Volatile
     private var latestAccelG: Double = -1.0
+
+    private val ioExecutor = Executors.newSingleThreadExecutor()
 
     private val locationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
@@ -65,8 +77,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 requestBluetoothPermissionsIfMissing()
             }
         }
-
-    private var askedInitialBluetooth = false
 
     private val bluetoothPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -84,7 +94,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         // Sürüş sırasında ekranı açık tut ve 7 inç tam ekran uyumu
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        applyImmersiveMode()
+        applyImmersiveMode(true)
 
         // Gerçek ivme sensörü (varsa yerçekimsiz lineer ivme, yoksa ivmeölçer)
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
@@ -97,7 +107,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             isLinearAccel = false
         }
 
-        // Uygulama açılışında konum (+ Android 12+ Bluetooth) izinlerini otomatik iste
+        // Uygulama açılışında konum ve ardından Bluetooth izinlerini sırayla iste
         requestInitialPermissions()
 
         webView = WebView(this).apply {
@@ -111,6 +121,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 cacheMode = WebSettings.LOAD_DEFAULT
                 useWideViewPort = true
                 loadWithOverviewMode = true
+                // Güvenlik sertleştirmesi: yerel dosya ve karışık içerik erişimi kapalı
+                allowFileAccess = false
+                allowContentAccess = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             }
 
             addJavascriptInterface(AndroidBridge(), "AndroidBridge")
@@ -147,6 +161,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     val uri = request?.url ?: return null
                     if (uri.host == ASSET_HOST) {
                         val rawPath = uri.path.orEmpty().trimStart('/')
+                        if (rawPath.contains("..")) return null
                         val assetPath = if (rawPath.isEmpty()) "www/index.html" else "www/$rawPath"
                         return try {
                             val stream = assets.open(assetPath)
@@ -206,8 +221,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     val uri = request?.url ?: return false
                     if (uri.host == ASSET_HOST || uri.host == LIVE_HOST) return false
 
-                    val scheme = uri.scheme.orEmpty()
-                    if (scheme == "tel" || scheme == "geo" || scheme == "mailto" || scheme == "https" || scheme == "http") {
+                    val scheme = uri.scheme.orEmpty().lowercase()
+                    if (scheme in ALLOWED_EXTERNAL_SCHEMES) {
                         return try {
                             startActivity(Intent(Intent.ACTION_VIEW, uri))
                             true
@@ -215,7 +230,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                             true
                         }
                     }
-                    return false
+                    // Tehlikeli şemaları (javascript:, file:, content:, intent:) engelle
+                    return true
                 }
             }
         }
@@ -241,7 +257,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onResume() {
         super.onResume()
-        applyImmersiveMode()
+        applyImmersiveMode(isImmersive)
         accelSensor?.let {
             sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
         }
@@ -252,9 +268,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         super.onPause()
     }
 
+    override fun onDestroy() {
+        ioExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) applyImmersiveMode()
+        if (hasFocus) applyImmersiveMode(isImmersive)
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
@@ -269,13 +290,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         // Gereksiz
     }
 
-    private fun applyImmersiveMode() {
+    private fun applyImmersiveMode(hideBars: Boolean) {
+        isImmersive = hideBars
         try {
-            WindowCompat.setDecorFitsSystemWindows(window, false)
+            WindowCompat.setDecorFitsSystemWindows(window, !hideBars)
             val controller = WindowCompat.getInsetsController(window, window.decorView)
-            controller.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.hide(WindowInsetsCompat.Type.systemBars())
+            if (hideBars) {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
         } catch (_: Exception) {
             // Eski sürümlerde sessiz geç
         }
@@ -344,19 +370,123 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
+    private fun emitUpdateEvent(payload: JSONObject) {
+        val safeJson = payload.toString()
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('mokka-update-status',{detail:$safeJson}));",
+                    null
+                )
+            }
+        }
+    }
+
+    private fun isAllowedUpdateUrl(rawUrl: String): Boolean {
+        return try {
+            val uri = Uri.parse(rawUrl)
+            val scheme = uri.scheme?.lowercase() ?: return false
+            val host = uri.host?.lowercase() ?: return false
+            scheme == "https" && ALLOWED_UPDATE_HOSTS.any { host == it || host.endsWith(".$it") }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openSafeHttpsConnection(initialUrl: String): HttpURLConnection {
+        var currentUrl = initialUrl
+        var redirects = 0
+        while (redirects < 5) {
+            if (!isAllowedUpdateUrl(currentUrl)) {
+                throw SecurityException("İzin verilmeyen güncelleme adresi.")
+            }
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 10_000
+                readTimeout = 20_000
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "MokkaKokpit-Android")
+            }
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (location.isNullOrBlank()) throw IOException("Geçersiz yönlendirme.")
+                currentUrl = URL(URL(currentUrl), location).toString()
+                redirects++
+                continue
+            }
+            return conn
+        }
+        throw IOException("Çok fazla yönlendirme.")
+    }
+
+    private fun parseVersionParts(raw: String): IntArray {
+        val cleaned = raw.trim().removePrefix("v").removePrefix("V")
+            .substringBefore('-')
+            .substringBefore('+')
+        val parts = cleaned.split('.')
+        return IntArray(3) { idx ->
+            parts.getOrNull(idx)?.filter { it.isDigit() }?.toIntOrNull() ?: 0
+        }
+    }
+
+    private fun isVersionNewer(remoteTag: String, localVersion: String): Boolean {
+        val r = parseVersionParts(remoteTag)
+        val l = parseVersionParts(localVersion)
+        for (i in 0 until 3) {
+            if (r[i] != l[i]) return r[i] > l[i]
+        }
+        return false
+    }
+
+    private fun getCurrentVersionName(): String {
+        return try {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            info.versionName ?: "1.7.0"
+        } catch (_: Exception) {
+            "1.7.0"
+        }
+    }
+
+    private fun installApkFile(apkFile: File) {
+        val apkUri = FileProvider.getUriForFile(
+            this,
+            "$packageName.fileprovider",
+            apkFile
+        )
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(apkUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(intent)
+    }
+
     inner class AndroidBridge {
 
         @JavascriptInterface
         fun isNativeAndroid(): Boolean = true
 
         @JavascriptInterface
-        fun getAppVersion(): String {
-            return try {
-                val info = packageManager.getPackageInfo(packageName, 0)
-                info.versionName ?: "1.6.0"
-            } catch (_: Exception) {
-                "1.6.0"
-            }
+        fun getAppVersion(): String = getCurrentVersionName()
+
+        @JavascriptInterface
+        fun isFullscreen(): Boolean = isImmersive
+
+        @JavascriptInterface
+        fun toggleFullscreen(): Boolean {
+            val next = !isImmersive
+            runOnUiThread { applyImmersiveMode(next) }
+            return next
+        }
+
+        @JavascriptInterface
+        fun setFullscreen(enable: Boolean) {
+            runOnUiThread { applyImmersiveMode(enable) }
         }
 
         @JavascriptInterface
@@ -403,15 +533,209 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         fun isOfflineFallback(): Boolean = fellBackToOffline
 
         @JavascriptInterface
+        fun checkForUpdate() {
+            val currentVer = getCurrentVersionName()
+            emitUpdateEvent(
+                JSONObject()
+                    .put("state", "checking")
+                    .put("currentVersion", currentVer)
+            )
+            ioExecutor.execute {
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = openSafeHttpsConnection(LATEST_RELEASE_API)
+                    val code = conn.responseCode
+                    if (code !in 200..299) {
+                        throw IOException("GitHub API HTTP $code")
+                    }
+                    val bodyText = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val json = JSONObject(bodyText)
+                    val tagName = json.optString("tag_name", "")
+                    val releaseName = json.optString("name", tagName)
+                    val releaseNotes = json.optString("body", "").take(280)
+                    val assets = json.optJSONArray("assets") ?: JSONArray()
+
+                    var downloadUrl = ""
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(i) ?: continue
+                        val name = asset.optString("name", "")
+                        if (name.endsWith(".apk", ignoreCase = true)) {
+                            val candidate = asset.optString("browser_download_url", "")
+                            if (isAllowedUpdateUrl(candidate)) {
+                                downloadUrl = candidate
+                                break
+                            }
+                        }
+                    }
+
+                    val hasUpdate = downloadUrl.isNotBlank() && isVersionNewer(tagName, currentVer)
+                    emitUpdateEvent(
+                        JSONObject()
+                            .put("state", if (hasUpdate) "available" else "uptodate")
+                            .put("currentVersion", currentVer)
+                            .put("latestVersion", tagName)
+                            .put("releaseName", releaseName)
+                            .put("notes", releaseNotes)
+                            .put("downloadUrl", if (hasUpdate) downloadUrl else "")
+                    )
+                } catch (_: Exception) {
+                    emitUpdateEvent(
+                        JSONObject()
+                            .put("state", "error")
+                            .put("currentVersion", currentVer)
+                            .put("message", "Güncelleme kontrol edilemedi. İnternet bağlantınızı kontrol edin.")
+                    )
+                } finally {
+                    conn?.disconnect()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun downloadAndInstallUpdate(downloadUrl: String) {
+            if (isUpdating) return
+            if (!isAllowedUpdateUrl(downloadUrl)) {
+                emitUpdateEvent(
+                    JSONObject()
+                        .put("state", "error")
+                        .put("message", "Güvenlik nedeniyle bu indirme adresi reddedildi.")
+                )
+                return
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                emitUpdateEvent(
+                    JSONObject()
+                        .put("state", "permission_required")
+                        .put("message", "Otomatik güncelleme için 'Bilinmeyen uygulamaları yükle' iznini açıp tekrar deneyin.")
+                )
+                runOnUiThread {
+                    try {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:$packageName")
+                        )
+                        startActivity(intent)
+                    } catch (_: Exception) {
+                        // Sessiz geç
+                    }
+                }
+                return
+            }
+
+            isUpdating = true
+            emitUpdateEvent(
+                JSONObject()
+                    .put("state", "downloading")
+                    .put("progress", 0)
+            )
+
+            ioExecutor.execute {
+                var conn: HttpURLConnection? = null
+                try {
+                    val updatesDir = File(cacheDir, "updates")
+                    if (!updatesDir.exists()) updatesDir.mkdirs()
+                    val apkFile = File(updatesDir, "MokkaKokpit.apk")
+                    val tempFile = File(updatesDir, "MokkaKokpit.apk.part")
+                    if (tempFile.exists()) tempFile.delete()
+
+                    conn = openSafeHttpsConnection(downloadUrl)
+                    val code = conn.responseCode
+                    if (code !in 200..299) {
+                        throw IOException("İndirme hatası: HTTP $code")
+                    }
+
+                    val totalBytes = conn.contentLengthLong
+                    if (totalBytes > MAX_APK_BYTES) {
+                        throw SecurityException("APK boyutu sınırı aşıyor.")
+                    }
+
+                    var downloaded = 0L
+                    var lastReportedPct = -1
+                    conn.inputStream.use { input ->
+                        FileOutputStream(tempFile).use { output ->
+                            val buffer = ByteArray(16 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                downloaded += read
+                                if (downloaded > MAX_APK_BYTES) {
+                                    throw SecurityException("APK boyutu sınırı aşıyor.")
+                                }
+                                output.write(buffer, 0, read)
+                                if (totalBytes > 0L) {
+                                    val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                    if (pct != lastReportedPct && (pct - lastReportedPct >= 4 || pct == 100)) {
+                                        lastReportedPct = pct
+                                        emitUpdateEvent(
+                                            JSONObject()
+                                                .put("state", "downloading")
+                                                .put("progress", pct)
+                                        )
+                                    }
+                                }
+                            }
+                            output.flush()
+                        }
+                    }
+
+                    // APK bütünlük kontrolü: boyut + ZIP/PK sihirli baytları + paket adı eşleşmesi
+                    if (tempFile.length() < 100_000L) {
+                        throw IOException("İndirilen APK dosyası geçersiz.")
+                    }
+                    val header = ByteArray(2)
+                    tempFile.inputStream().use { it.read(header) }
+                    if (header[0] != 0x50.toByte() || header[1] != 0x4B.toByte()) {
+                        throw SecurityException("İndirilen dosya geçerli bir APK değil.")
+                    }
+
+                    val archiveInfo = packageManager.getPackageArchiveInfo(tempFile.absolutePath, 0)
+                    if (archiveInfo == null || archiveInfo.packageName != packageName) {
+                        throw SecurityException("İndirilen APK paket adı uyuşmuyor.")
+                    }
+
+                    if (apkFile.exists()) apkFile.delete()
+                    if (!tempFile.renameTo(apkFile)) {
+                        tempFile.copyTo(apkFile, overwrite = true)
+                        tempFile.delete()
+                    }
+
+                    emitUpdateEvent(JSONObject().put("state", "installing"))
+                    runOnUiThread {
+                        try {
+                            installApkFile(apkFile)
+                        } catch (_: Exception) {
+                            emitUpdateEvent(
+                                JSONObject()
+                                    .put("state", "error")
+                                    .put("message", "Yükleyici başlatılamadı. Releases sayfasından indirip deneyin.")
+                            )
+                        }
+                    }
+                } catch (_: SecurityException) {
+                    emitUpdateEvent(
+                        JSONObject()
+                            .put("state", "error")
+                            .put("message", "Güvenlik doğrulaması başarısız olduğu için güncelleme iptal edildi.")
+                    )
+                } catch (_: Exception) {
+                    emitUpdateEvent(
+                        JSONObject()
+                            .put("state", "error")
+                            .put("message", "APK indirilemedi. İnternet bağlantınızı kontrol edip tekrar deneyin.")
+                    )
+                } finally {
+                    conn?.disconnect()
+                    isUpdating = false
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun openReleasesPage() {
             runOnUiThread {
                 try {
-                    startActivity(
-                        Intent(
-                            Intent.ACTION_VIEW,
-                            Uri.parse(RELEASES_URL)
-                        )
-                    )
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES_URL)))
                 } catch (_: Exception) {
                     // Sessiz geç
                 }
@@ -539,5 +863,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         private const val LIVE_HOST = "brn33.github.io"
         private const val LIVE_URL = "https://$LIVE_HOST/MokkaKokpit/"
         private const val RELEASES_URL = "https://github.com/BRN33/MokkaKokpit/releases/latest"
+        private const val LATEST_RELEASE_API = "https://api.github.com/repos/BRN33/MokkaKokpit/releases/latest"
+        private const val MAX_APK_BYTES = 120L * 1024L * 1024L
+        private val ALLOWED_EXTERNAL_SCHEMES = setOf("tel", "geo", "mailto", "https", "http")
+        private val ALLOWED_UPDATE_HOSTS = setOf(
+            "api.github.com",
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com"
+        )
     }
 }

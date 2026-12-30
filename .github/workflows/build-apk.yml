@@ -32,7 +32,7 @@ jobs:
       - name: Çevrimdışı APK web paketini derle
         run: VITE_BASE_PATH=/ npm run build
 
-      - name: Web çıktısını Android APK içine kopyala
+      - name: Web çıktısını Android APK içine kopyala (kişisel dosyalar hariç)
         run: |
           python3 -c '
           import os, shutil
@@ -68,14 +68,32 @@ jobs:
             "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
           fi
 
-      - name: Sabit imza anahtarını yükle (varsa)
+      - name: Sabit imza anahtarını hazırla (Release veya Debug Secret)
+        id: signing
         env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_KEYSTORE_PASSWORD" ] && [ -n "$RELEASE_KEY_ALIAS" ] && [ -n "$RELEASE_KEY_PASSWORD" ]; then
+            KEY_PATH="$RUNNER_TEMP/mokka-release.jks"
+            echo "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEY_PATH"
+            echo "RELEASE_KEYSTORE_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "persistent=true" >> "$GITHUB_OUTPUT"
+            echo "Sabit RELEASE keystore yüklendi."
+          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             mkdir -p "$HOME/.android"
-            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$HOME/.android/debug.keystore"
-            echo "Custom debug.keystore restored."
+            echo "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$HOME/.android/debug.keystore"
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            echo "persistent=true" >> "$GITHUB_OUTPUT"
+            echo "Sabit DEBUG keystore yüklendi."
+          else
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            echo "persistent=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Sabit imza anahtarı (DEBUG_KEYSTORE_BASE64 veya RELEASE_KEYSTORE_BASE64) tanımlı değil. Eski uygulamayı silmeden güncelleme yapabilmek için README'deki tek adımlık imza ayarını yapın."
           fi
 
       - name: Gradle 8.10.2 hazırla
@@ -83,39 +101,68 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      - name: Debug APK derle
+      - name: APK derle
         working-directory: android-auto-app
-        run: gradle assembleDebug --no-daemon
+        env:
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ "${{ steps.signing.outputs.mode }}" = "release" ]; then
+            gradle assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk ../MokkaKokpit.apk
+          else
+            gradle assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk ../MokkaKokpit.apk
+          fi
 
-      - name: APK dosyasını Release için hazırla
+      - name: APK bilgilerini ve imza özetini doğrula
         id: apk_meta
         run: |
-          cp android-auto-app/app/build/outputs/apk/debug/app-debug.apk MokkaKokpit.apk
           VER=$(grep -oE 'versionName\s*=\s*"[^"]+"' android-auto-app/app/build.gradle.kts | head -n1 | cut -d'"' -f2)
           BUILD_TIME=$(date -u +"%Y-%m-%d %H:%M UTC")
-          TAG="v${VER:-1.5.0}-b${GITHUB_RUN_NUMBER}"
-          echo "version=${VER:-1.5.0}" >> "$GITHUB_OUTPUT"
+          TAG="v${VER:-1.7.0}-b${GITHUB_RUN_NUMBER}"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          CERT_SHA256="bilinmiyor"
+          if [ -x "$APKSIGNER" ]; then
+            CERT_SHA256=$("$APKSIGNER" verify --print-certs MokkaKokpit.apk | grep -i "SHA-256 digest" | head -n1 | awk -F': ' '{print $2}')
+          fi
+          echo "version=${VER:-1.7.0}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "build_time=${BUILD_TIME}" >> "$GITHUB_OUTPUT"
+          echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "Signing SHA-256: ${CERT_SHA256}"
+
+      - name: Release notu oluştur
+        id: release_note
+        run: |
+          {
+            echo "note<<EOF"
+            echo "**Mokka Kokpit v${{ steps.apk_meta.outputs.version }}** — doğrudan kurulabilir \`MokkaKokpit.apk\` dosyası aşağıdadır."
+            echo ""
+            echo "- Derlenme zamanı: \`${{ steps.apk_meta.outputs.build_time }}\`"
+            echo "- İmza modu: \`${{ steps.signing.outputs.mode }}\`"
+            echo "- İmza SHA-256: \`${{ steps.apk_meta.outputs.cert_sha256 }}\`"
+            if [ "${{ steps.signing.outputs.persistent }}" = "false" ]; then
+              echo ""
+              echo "> **Not:** Bu derlemede sabit imza anahtarı Secret olarak tanımlanmadığı için Android mevcut uygulamanın üzerine kurulumu reddedebilir. Eski uygulamayı silmeden güncellemek için README'deki **Sabit İmza Anahtarı** adımını bir kez uygulayın."
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Doğrudan indirilebilir GitHub Release yayınla
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.apk_meta.outputs.tag }}
           name: Mokka Kokpit v${{ steps.apk_meta.outputs.version }} (#${{ github.run_number }})
-          body: |
-            2024 Opel Mokka için en güncel **MokkaKokpit.apk** (**v${{ steps.apk_meta.outputs.version }}**) dosyası aşağıdadır (ZIP açmadan doğrudan indirip kurabilirsiniz).
-
-            Derlenme zamanı: `${{ steps.apk_meta.outputs.build_time }}`
-
-            Arayüz güncellemeleri GitHub Pages (`https://brn33.github.io/MokkaKokpit/`) üzerinden APK yeniden kurmadan otomatik gelir.
+          body: ${{ steps.release_note.outputs.note }}
           files: MokkaKokpit.apk
           make_latest: "true"
 
       - name: Actions Artifact yedeği yükle
         uses: actions/upload-artifact@v4
         with:
-          name: MokkaKokpit-debug-apk
+          name: MokkaKokpit-apk
           path: MokkaKokpit.apk
           retention-days: 30
 
@@ -138,6 +185,7 @@ jobs:
         run: |
           npm install --legacy-peer-deps --no-audit --no-fund
           VITE_BASE_PATH=/MokkaKokpit/ npm run build
+          rm -rf dist/assets/aistudio
 
       - name: Pages ayarlarını hazırla
         uses: actions/configure-pages@v5

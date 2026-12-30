@@ -140,22 +140,49 @@ export default function App() {
   );
 
   useEffect(() => {
-    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onFsChange = () => {
+      if (document.fullscreenElement) setIsFullscreen(true);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isFullscreen) {
+        setIsFullscreen(false);
+        const bridge = (window as unknown as {AndroidBridge?: {setFullscreen?: (v: boolean) => void}}).AndroidBridge;
+        bridge?.setFullscreen?.(false);
+      }
+    };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, []);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isFullscreen]);
 
   const toggleFullscreen = useCallback(async () => {
+    const next = !isFullscreen;
+    setIsFullscreen(next);
+
+    // 1. Inside Android APK: toggle native immersive system bars too
+    const bridge = (window as unknown as {AndroidBridge?: {setFullscreen?: (v: boolean) => void}}).AndroidBridge;
+    if (bridge && typeof bridge.setFullscreen === 'function') {
+      try {
+        bridge.setFullscreen(next);
+      } catch {
+        // Keep in-app fullscreen active even if bridge throws
+      }
+    }
+
+    // 2. Inside desktop/mobile browser: also request native browser Fullscreen API
     try {
-      if (!document.fullscreenElement) {
+      if (next && !document.fullscreenElement && document.documentElement.requestFullscreen) {
         await document.documentElement.requestFullscreen();
-      } else {
+      } else if (!next && document.fullscreenElement && document.exitFullscreen) {
         await document.exitFullscreen();
       }
     } catch {
-      // Ignore if browser blocks fullscreen in iframe/iOS
+      // iOS Safari / iframe may block native API; in-app fullscreen still applies cleanly
     }
-  }, []);
+  }, [isFullscreen]);
 
   const handleSaveParkedSpot = useCallback(
     (note: string) => {
@@ -225,8 +252,22 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#090A0D] text-[#F4F5F7] flex flex-col">
+      {/* Floating compact exit button when in Tam Ekran / Odak Sürüş Modu */}
+      {isFullscreen && (
+        <button
+          type="button"
+          onClick={() => void toggleFullscreen()}
+          aria-label="Tam ekrandan çık"
+          className="fixed top-3 right-3 z-50 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-white/20 bg-[#090A0D]/85 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-md hover:border-[#E11D2E] hover:bg-[#E11D2E] transition-colors cursor-pointer"
+        >
+          <Minimize2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Çıkış</span>
+        </button>
+      )}
+
       {/* Compact GS Black & Red Top Bar tailored for 7-inch landscape screens */}
-      <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0D]/95 backdrop-blur-md">
+      {!isFullscreen && (
+        <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0D]/95 backdrop-blur-md">
         <div className="mx-auto flex h-12 sm:h-14 max-w-[1440px] items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6 lg:px-8">
           <button
             type="button"
@@ -279,12 +320,17 @@ export default function App() {
           </div>
         </div>
       </header>
+      )}
 
       {/* Main Content with Horizontal Left/Right Swipe Support */}
       <main
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        className="mx-auto w-full max-w-[1440px] flex-1 px-3 sm:px-6 lg:px-8 pt-4 sm:pt-5 pb-24 md:pb-8 overflow-x-clip"
+        className={`mx-auto w-full flex-1 overflow-x-clip ${
+          isFullscreen
+            ? 'max-w-none px-3 sm:px-5 pt-3 pb-4'
+            : 'max-w-[1440px] px-3 sm:px-6 lg:px-8 pt-4 sm:pt-5 pb-24 md:pb-8'
+        }`}
       >
         <div
           key={activeTab}
@@ -364,76 +410,80 @@ export default function App() {
         </div>
 
         {/* Subtle Swipe Page Indicator & Prev/Next Touch Controls (great for 7-inch car screens) */}
-        <div
-          className="mt-5 flex items-center justify-center gap-3 select-none"
-          aria-label="Sayfa geçişi"
-        >
-          <button
-            type="button"
-            onClick={() => stepPage(-1)}
-            disabled={activeIndex === 0}
-            aria-label="Önceki sayfa"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#121419] text-[#E5E7EB] hover:border-[#E11D2E]/60 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+        {!isFullscreen && (
+          <div
+            className="mt-5 flex items-center justify-center gap-3 select-none"
+            aria-label="Sayfa geçişi"
           >
-            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-          </button>
+            <button
+              type="button"
+              onClick={() => stepPage(-1)}
+              disabled={activeIndex === 0}
+              aria-label="Önceki sayfa"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#121419] text-[#E5E7EB] hover:border-[#E11D2E]/60 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            </button>
 
-          <div className="flex items-center gap-2 px-2">
-            {NAV_ITEMS.map((item, idx) => {
-              const active = idx === activeIndex;
+            <div className="flex items-center gap-2 px-2">
+              {NAV_ITEMS.map((item, idx) => {
+                const active = idx === activeIndex;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigateTo(item.id)}
+                    aria-label={`${item.label} sayfasına geç`}
+                    aria-current={active ? 'page' : undefined}
+                    className={`h-2 rounded-full transition-all cursor-pointer ${
+                      active ? 'w-6 bg-[#E11D2E]' : 'w-2 bg-white/25 hover:bg-white/45'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => stepPage(1)}
+              disabled={activeIndex === NAV_ITEMS.length - 1}
+              aria-label="Sonraki sayfa"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#121419] text-[#E5E7EB] hover:border-[#E11D2E]/60 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+      </main>
+
+      {/* Mobile Bottom Thumb-Zone Navigation Bar */}
+      {!isFullscreen && (
+        <nav
+          aria-label="Mobil menü"
+          className="fixed bottom-0 left-0 right-0 z-40 border-t border-white/[0.08] bg-[#090A0D]/95 backdrop-blur-md pb-safe md:hidden"
+        >
+          <div className="grid grid-cols-5 h-[56px]">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => navigateTo(item.id)}
-                  aria-label={`${item.label} sayfasına geç`}
-                  aria-current={active ? 'page' : undefined}
-                  className={`h-2 rounded-full transition-all cursor-pointer ${
-                    active ? 'w-6 bg-[#E11D2E]' : 'w-2 bg-white/25 hover:bg-white/45'
+                  className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] transition-colors cursor-pointer ${
+                    active ? 'text-[#E11D2E]' : 'text-[#9CA3AF]'
                   }`}
-                />
+                  aria-current={active ? 'page' : undefined}
+                >
+                  <Icon className="h-5 w-5" aria-hidden="true" />
+                  <span className="text-[11px] font-medium whitespace-nowrap">{item.label}</span>
+                </button>
               );
             })}
           </div>
-
-          <button
-            type="button"
-            onClick={() => stepPage(1)}
-            disabled={activeIndex === NAV_ITEMS.length - 1}
-            aria-label="Sonraki sayfa"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#121419] text-[#E5E7EB] hover:border-[#E11D2E]/60 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
-          >
-            <ChevronRight className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-      </main>
-
-      {/* Mobile Bottom Thumb-Zone Navigation Bar */}
-      <nav
-        aria-label="Mobil menü"
-        className="fixed bottom-0 left-0 right-0 z-40 border-t border-white/[0.08] bg-[#090A0D]/95 backdrop-blur-md pb-safe md:hidden"
-      >
-        <div className="grid grid-cols-5 h-[56px]">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => navigateTo(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] transition-colors cursor-pointer ${
-                  active ? 'text-[#E11D2E]' : 'text-[#9CA3AF]'
-                }`}
-                aria-current={active ? 'page' : undefined}
-              >
-                <Icon className="h-5 w-5" aria-hidden="true" />
-                <span className="text-[11px] font-medium whitespace-nowrap">{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+        </nav>
+      )}
 
       <OfflineBanner />
     </div>
