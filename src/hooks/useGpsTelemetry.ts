@@ -13,7 +13,21 @@ export interface GpsSnapshot {
   tripSeconds: number;
   lat: number | null;
   lng: number | null;
+  hasFix: boolean;
+  locationServiceOff: boolean;
   error: string | null;
+}
+
+interface AndroidLocationBridge {
+  isNativeAndroid?: () => boolean;
+  isLocationEnabled?: () => boolean;
+  openLocationSettings?: () => void;
+}
+
+function getLocationBridge(): AndroidLocationBridge | null {
+  if (typeof window === 'undefined') return null;
+  const candidate = (window as unknown as {AndroidBridge?: AndroidLocationBridge}).AndroidBridge;
+  return candidate && typeof candidate.isNativeAndroid === 'function' ? candidate : null;
 }
 
 function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number) {
@@ -48,6 +62,8 @@ export function useGpsTelemetry() {
     tripSeconds: 0,
     lat: null,
     lng: null,
+    hasFix: false,
+    locationServiceOff: false,
     error: null,
   });
 
@@ -56,6 +72,10 @@ export function useGpsTelemetry() {
   const clockTimerRef = useRef<number | null>(null);
   const lastCoordRef = useRef<{lat: number; lng: number} | null>(null);
   const demoTickRef = useRef(0);
+
+  const openLocationSettings = useCallback(() => {
+    getLocationBridge()?.openLocationSettings?.();
+  }, []);
 
   const stopAll = useCallback(() => {
     if (watchIdRef.current !== null) {
@@ -75,6 +95,7 @@ export function useGpsTelemetry() {
       ...prev,
       mode: 'idle',
       speedKmh: 0,
+      hasFix: false,
       error: null,
     }));
   }, []);
@@ -89,12 +110,63 @@ export function useGpsTelemetry() {
     }));
   }, []);
 
+  const applyPosition = useCallback((pos: GeolocationPosition) => {
+    const speedMs = pos.coords.speed;
+    const speedKmh = speedMs !== null && speedMs > 0 ? Math.round(speedMs * 3.6) : 0;
+    const lat = pos.coords.latitude;
+    const lng = pos.coords.longitude;
+    let deltaKm = 0;
+    if (lastCoordRef.current) {
+      const d = haversineKm(lastCoordRef.current.lat, lastCoordRef.current.lng, lat, lng);
+      // Filter GPS jitter below 8 meters or above unrealistic jumps
+      if (d >= 0.008 && d < 2) {
+        deltaKm = d;
+        lastCoordRef.current = {lat, lng};
+      }
+    } else {
+      lastCoordRef.current = {lat, lng};
+    }
+
+    setState((prev) => ({
+      ...prev,
+      mode: 'live',
+      speedKmh,
+      maxSpeedKmh: Math.max(prev.maxSpeedKmh, speedKmh),
+      headingDeg:
+        pos.coords.heading !== null && !Number.isNaN(pos.coords.heading)
+          ? Math.round(pos.coords.heading)
+          : prev.headingDeg,
+      altitudeM: pos.coords.altitude !== null ? Math.round(pos.coords.altitude) : prev.altitudeM,
+      accuracyM: Math.round(pos.coords.accuracy),
+      tripDistanceKm: prev.tripDistanceKm + deltaKm,
+      lat,
+      lng,
+      hasFix: true,
+      locationServiceOff: false,
+      error: null,
+    }));
+  }, []);
+
   const startLive = useCallback(() => {
     stopAll();
+    const bridge = getLocationBridge();
+    if (bridge && typeof bridge.isLocationEnabled === 'function' && !bridge.isLocationEnabled()) {
+      setState((prev) => ({
+        ...prev,
+        mode: 'idle',
+        hasFix: false,
+        locationServiceOff: true,
+        error: 'Telefonunuzun Konum (GPS) anahtarı kapalı. Açmak için "Konumu Aç" düğmesine dokunun.',
+      }));
+      return;
+    }
+
     if (!('geolocation' in navigator)) {
       setState((prev) => ({
         ...prev,
         mode: 'idle',
+        hasFix: false,
+        locationServiceOff: false,
         error: 'Bu cihazda GPS / Konum servisi kullanılamıyor.',
       }));
       return;
@@ -103,6 +175,8 @@ export function useGpsTelemetry() {
     setState((prev) => ({
       ...prev,
       mode: 'live',
+      hasFix: false,
+      locationServiceOff: false,
       error: null,
     }));
 
@@ -110,51 +184,42 @@ export function useGpsTelemetry() {
       setState((prev) => ({...prev, tripSeconds: prev.tripSeconds + 1}));
     }, 1000);
 
-    watchIdRef.current = navigator.geolocation.watchPosition(
-      (pos) => {
-        const speedMs = pos.coords.speed;
-        const speedKmh = speedMs !== null && speedMs > 0 ? Math.round(speedMs * 3.6) : 0;
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        let deltaKm = 0;
-        if (lastCoordRef.current) {
-          const d = haversineKm(lastCoordRef.current.lat, lastCoordRef.current.lng, lat, lng);
-          // Filter GPS jitter below 8 meters or above unrealistic jumps
-          if (d >= 0.008 && d < 2) {
-            deltaKm = d;
-            lastCoordRef.current = {lat, lng};
-          }
-        } else {
-          lastCoordRef.current = {lat, lng};
-        }
-
-        setState((prev) => ({
-          ...prev,
-          mode: 'live',
-          speedKmh,
-          maxSpeedKmh: Math.max(prev.maxSpeedKmh, speedKmh),
-          headingDeg: pos.coords.heading !== null && !Number.isNaN(pos.coords.heading) ? Math.round(pos.coords.heading) : prev.headingDeg,
-          altitudeM: pos.coords.altitude !== null ? Math.round(pos.coords.altitude) : prev.altitudeM,
-          accuracyM: Math.round(pos.coords.accuracy),
-          tripDistanceKm: prev.tripDistanceKm + deltaKm,
-          lat,
-          lng,
-          error: null,
-        }));
+    // Quick initial fix so user immediately sees real coordinates even indoors
+    navigator.geolocation.getCurrentPosition(
+      applyPosition,
+      () => {
+        // Ignore initial error; continuous watchPosition handles final status
       },
+      {enableHighAccuracy: false, maximumAge: 15000, timeout: 6000},
+    );
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      applyPosition,
       (err) => {
-        const msg =
-          err.code === 1
-            ? 'Konum izni reddedildi. Tarayıcı ayarlarından izin verip tekrar deneyin.'
+        const currentBridge = getLocationBridge();
+        const gpsOff =
+          currentBridge && typeof currentBridge.isLocationEnabled === 'function'
+            ? !currentBridge.isLocationEnabled()
+            : false;
+        const msg = gpsOff
+          ? 'Telefonunuzun Konum (GPS) anahtarı kapalı. Açmak için "Konumu Aç" düğmesine dokunun.'
+          : err.code === 1
+            ? 'Konum izni reddedildi. Uygulama ayarlarından izin verip tekrar deneyin.'
             : err.code === 2
               ? 'GPS sinyali alınamıyor. Açık alana çıktığınızda tekrar deneyin.'
-              : 'Konum isteği zaman aşımına uğradı.';
+              : 'Uydu sinyali zaman aşımına uğradı. Tekrar deneyin.';
         stopAll();
-        setState((prev) => ({...prev, mode: 'idle', error: msg}));
+        setState((prev) => ({
+          ...prev,
+          mode: 'idle',
+          hasFix: false,
+          locationServiceOff: gpsOff,
+          error: msg,
+        }));
       },
-      {enableHighAccuracy: true, maximumAge: 1000, timeout: 12000},
+      {enableHighAccuracy: true, maximumAge: 1000, timeout: 15000},
     );
-  }, [stopAll]);
+  }, [applyPosition, stopAll]);
 
   const startDemo = useCallback(() => {
     stopAll();
@@ -163,6 +228,8 @@ export function useGpsTelemetry() {
       ...prev,
       mode: 'demo',
       error: null,
+      locationServiceOff: false,
+      hasFix: false,
       headingDeg: 42,
       altitudeM: 118,
       accuracyM: 6,
@@ -182,7 +249,7 @@ export function useGpsTelemetry() {
         speedKmh: speed,
         maxSpeedKmh: Math.max(prev.maxSpeedKmh, speed),
         headingDeg: heading,
-        tripDistanceKm: prev.tripDistanceKm + speed / 3600 * 0.5,
+        tripDistanceKm: prev.tripDistanceKm + (speed / 3600) * 0.5,
       }));
     }, 500);
   }, [stopAll]);
@@ -207,5 +274,6 @@ export function useGpsTelemetry() {
     startDemo,
     stopAll,
     resetTrip,
+    openLocationSettings,
   };
 }

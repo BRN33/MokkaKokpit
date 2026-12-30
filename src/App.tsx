@@ -393,10 +393,12 @@ export default function App() {
                 setDestinations((prev) => [...prev, {...dest, id: createId('dest')}])
               }
               onDeleteDestination={(id) => setDestinations((prev) => prev.filter((d) => d.id !== id))}
+              onReorderDestinations={setDestinations}
               onAddContact={(contact) =>
                 setContacts((prev) => [...prev, {...contact, id: createId('cnt')}])
               }
               onDeleteContact={(id) => setContacts((prev) => prev.filter((c) => c.id !== id))}
+              onReorderContacts={setContacts}
             />
           )}
           {activeTab === 'baglanti' && (

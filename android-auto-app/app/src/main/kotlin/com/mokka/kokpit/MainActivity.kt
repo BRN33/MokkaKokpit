@@ -11,6 +11,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -73,6 +74,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             pendingGeoCallback?.invoke(pendingGeoOrigin, granted, false)
             pendingGeoOrigin = null
             pendingGeoCallback = null
+            val detail = JSONObject()
+                .put("granted", granted)
+                .put("providerEnabled", isDeviceLocationEnabled())
+                .toString()
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('mokka-location-permission-updated',{detail:$detail}));",
+                    null
+                )
+            }
             if (!askedInitialBluetooth) {
                 requestBluetoothPermissionsIfMissing()
             }
@@ -359,6 +370,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
+    private fun isDeviceLocationEnabled(): Boolean {
+        return try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun hasBluetoothConnectPermission(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ContextCompat.checkSelfPermission(
@@ -446,9 +467,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun getCurrentVersionName(): String {
         return try {
             val info = packageManager.getPackageInfo(packageName, 0)
-            info.versionName ?: "1.7.0"
+            info.versionName ?: "1.7.1"
         } catch (_: Exception) {
-            "1.7.0"
+            "1.7.1"
         }
     }
 
@@ -473,6 +494,24 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         @JavascriptInterface
         fun getAppVersion(): String = getCurrentVersionName()
+
+        @JavascriptInterface
+        fun isLocationEnabled(): Boolean = isDeviceLocationEnabled()
+
+        @JavascriptInterface
+        fun openLocationSettings() {
+            runOnUiThread {
+                try {
+                    startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                } catch (_: Exception) {
+                    try {
+                        startActivity(Intent(Settings.ACTION_SETTINGS))
+                    } catch (_: Exception) {
+                        // Sessiz geç
+                    }
+                }
+            }
+        }
 
         @JavascriptInterface
         fun isFullscreen(): Boolean = isImmersive

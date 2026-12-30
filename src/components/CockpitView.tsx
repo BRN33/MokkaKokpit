@@ -31,6 +31,7 @@ interface CockpitViewProps {
     startDemo: () => void;
     stopAll: () => void;
     resetTrip: () => void;
+    openLocationSettings: () => void;
   };
   wakeLock: {
     supported: boolean;
@@ -86,27 +87,41 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
     return () => window.clearInterval(t);
   }, []);
 
-  // Automatically request / start live GPS when cockpit opens
+  // Automatically start live GPS when cockpit opens (if already granted)
+  // AND immediately start once user taps "Allow" on Android's startup dialog
   useEffect(() => {
-    if (autoGpsTriedRef.current || gps.mode !== 'idle') return;
-    autoGpsTriedRef.current = true;
-    const isNativeAndroid = Boolean(
-      (window as unknown as {AndroidBridge?: {isNativeAndroid?: () => boolean}}).AndroidBridge?.isNativeAndroid?.(),
-    );
-    if (isNativeAndroid) {
-      gps.startLive();
-      return;
+    const onLocationPermUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{granted?: boolean}>).detail;
+      if (detail?.granted) {
+        gps.startLive();
+      }
+    };
+    window.addEventListener('mokka-location-permission-updated', onLocationPermUpdated);
+
+    if (!autoGpsTriedRef.current && gps.mode === 'idle') {
+      autoGpsTriedRef.current = true;
+      const bridge = (
+        window as unknown as {
+          AndroidBridge?: {isNativeAndroid?: () => boolean; isLocationEnabled?: () => boolean};
+        }
+      ).AndroidBridge;
+      if (bridge?.isNativeAndroid?.()) {
+        gps.startLive();
+      } else if ('permissions' in navigator && typeof navigator.permissions.query === 'function') {
+        navigator.permissions
+          .query({name: 'geolocation'})
+          .then((res) => {
+            if (res.state === 'granted') {
+              gps.startLive();
+            }
+          })
+          .catch(() => {});
+      }
     }
-    if ('permissions' in navigator && typeof navigator.permissions.query === 'function') {
-      navigator.permissions
-        .query({name: 'geolocation'})
-        .then((res) => {
-          if (res.state === 'granted') {
-            gps.startLive();
-          }
-        })
-        .catch(() => {});
-    }
+
+    return () => {
+      window.removeEventListener('mokka-location-permission-updated', onLocationPermUpdated);
+    };
   }, [gps]);
 
   const avgConsumption = useMemo(() => computeAvgConsumption(fuelLogs), [fuelLogs]);
@@ -255,10 +270,34 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
             </div>
           </div>
 
-          {(gps.error || wakeLock.error) && (
-            <p role="alert" className="mb-3 rounded-xl border border-[#E11D2E]/40 bg-[#E11D2E]/10 px-4 py-2 text-xs text-[#FCA5A5]">
-              {gps.error ?? wakeLock.error}
+          {gps.mode === 'live' && (
+            <p className="mb-2.5 text-xs text-[#9CA3AF]">
+              {gps.hasFix && gps.lat !== null && gps.lng !== null ? (
+                <span className="text-[#22C55E]">
+                  Canlı konum alınıyor ·{' '}
+                  <span className="font-mono tabular-nums text-[#E5E7EB]">
+                    {gps.lat.toFixed(4)}, {gps.lng.toFixed(4)}
+                  </span>
+                </span>
+              ) : (
+                <span>Uydu sinyali aranıyor... İlk konum alındığında hız ve yön canlı güncellenir.</span>
+              )}
             </p>
+          )}
+
+          {(gps.error || wakeLock.error) && (
+            <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E11D2E]/40 bg-[#E11D2E]/10 px-4 py-2 text-xs text-[#FCA5A5]">
+              <span>{gps.error ?? wakeLock.error}</span>
+              {gps.locationServiceOff && (
+                <button
+                  type="button"
+                  onClick={gps.openLocationSettings}
+                  className="inline-flex min-h-[34px] items-center rounded-lg bg-[#E11D2E] px-3 py-1 text-xs font-semibold text-white hover:bg-[#F43F4E] cursor-pointer whitespace-nowrap"
+                >
+                  Konumu Aç
+                </button>
+              )}
+            </div>
           )}
 
           <div className="flex flex-wrap items-center gap-2.5 border-t border-white/[0.06] pt-3.5">
