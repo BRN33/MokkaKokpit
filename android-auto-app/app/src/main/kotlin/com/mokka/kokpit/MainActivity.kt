@@ -329,8 +329,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
 
         setContentView(webView)
+        val verCode = getCurrentVersionCode()
+        clearWebCacheIfUpdated(verCode)
         if (isNetworkAvailable()) {
-            webView.loadUrl(LIVE_URL)
+            webView.loadUrl("$LIVE_URL?v=$verCode")
         } else {
             fellBackToOffline = true
             webView.loadUrl(OFFLINE_URL)
@@ -651,9 +653,37 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun getCurrentVersionName(): String {
         return try {
             val info = packageManager.getPackageInfo(packageName, 0)
-            info.versionName ?: "1.8.1"
+            info.versionName ?: "1.8.2"
         } catch (_: Exception) {
-            "1.8.1"
+            "1.8.2"
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getCurrentVersionCode(): Long {
+        return try {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                info.versionCode.toLong()
+            }
+        } catch (_: Exception) {
+            14L
+        }
+    }
+
+    private fun clearWebCacheIfUpdated(currentVerCode: Long) {
+        try {
+            val prefs = getSharedPreferences("mokka_app_meta", Context.MODE_PRIVATE)
+            val savedVer = prefs.getLong("last_version_code", -1L)
+            if (savedVer != currentVerCode) {
+                // Eski arayüz dosyalarını temizle, localStorage araç verilerini koru
+                webView.clearCache(true)
+                prefs.edit().putLong("last_version_code", currentVerCode).apply()
+            }
+        } catch (_: Exception) {
+            // Sessiz geç
         }
     }
 

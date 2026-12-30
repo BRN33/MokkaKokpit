@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -292,8 +293,9 @@ class NearbyTelsizManager(
         val bufferSize = maxOf(minBuf * 2, CHUNK_BYTES * 2, 4096)
 
         val recorder = try {
+            // MIC kaynağı araç Bluetooth / Android Auto bağlıyken ölü SCO kanalına takılmadan gerçek mikrofonu alır
             AudioRecord(
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.MIC,
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
@@ -577,12 +579,14 @@ class NearbyTelsizManager(
             val bufferSize = maxOf(minBuf * 2, CHUNK_BYTES * 2, 4096)
             val recordedChunks = ArrayList<ByteArray>()
             var totalBytes = 0
+            var peakLevel = 0
             val maxBytes = SAMPLE_RATE * 2 * 3 // 3 saniye @ 16kHz 16-bit mono
 
             var rec: AudioRecord? = null
             try {
+                // Araç Bluetooth bağlıyken sessiz SCO kanalından kaçınmak için MIC kaynağını kullan
                 rec = AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    MediaRecorder.AudioSource.MIC,
                     SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
@@ -602,10 +606,12 @@ class NearbyTelsizManager(
                         val copy = buf.copyOf(read)
                         recordedChunks.add(copy)
                         totalBytes += read
+                        val lvl = computeRmsPercent(copy, 0, copy.size)
+                        if (lvl > peakLevel) peakLevel = lvl
                         val now = System.currentTimeMillis()
                         if (now - lastEmit >= 110L) {
                             lastEmit = now
-                            emitState(null, micLevel = computeRmsPercent(copy, 0, copy.size))
+                            emitState(null, micLevel = lvl)
                         }
                     }
                 }
@@ -631,8 +637,15 @@ class NearbyTelsizManager(
                 return@Thread
             }
 
+            val mediaVol = try {
+                audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: -1
+            } catch (_: Exception) {
+                -1
+            }
+            val outputLabel = detectAudioOutputLabel()
+
             selfTestState = "playing"
-            emitState("Kaydedilen ses hoparlörden oynatılıyor...", micLevel = 0)
+            emitState("Kaydedilen ses oynatılıyor ($outputLabel · tepe %$peakLevel)...", micLevel = 0)
             var testTrack: AudioTrack? = null
             try {
                 requestPlaybackAudioFocus()
@@ -661,12 +674,16 @@ class NearbyTelsizManager(
                     var lastEmit = 0L
                     for (chunk in recordedChunks) {
                         if (selfTestCancel.get() || isReleased.get()) break
-                        testTrack.write(chunk, 0, chunk.size)
+                        testTrack.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING)
                         val now = System.currentTimeMillis()
                         if (now - lastEmit >= 120L) {
                             lastEmit = now
                             emitState(null, micLevel = computeRmsPercent(chunk, 0, chunk.size))
                         }
+                    }
+                    // Son hecelerin kesilmemesi için kısa boşaltma beklemesi
+                    if (!selfTestCancel.get() && !isReleased.get()) {
+                        Thread.sleep(320L)
                     }
                 }
             } catch (_: Exception) {
@@ -688,7 +705,15 @@ class NearbyTelsizManager(
 
             if (!selfTestCancel.get() && !isReleased.get()) {
                 selfTestState = "done"
-                emitState("Yankı testi tamamlandı. Kendi sesinizi duyduysanız mikrofon ve hoparlör hattı hazır.", micLevel = 0)
+                val finalMsg = when {
+                    mediaVol == 0 ->
+                        "Medya sesi kapalı (0). Telefon veya araç multimedya sesini açıp tekrar deneyin. (Kayıt tepe: %$peakLevel)"
+                    peakLevel < 2 ->
+                        "Mikrofondan ses algılanamadı (tepe %$peakLevel). Mikrofona yakın konuşup tekrar deneyin."
+                    else ->
+                        "Test tamamlandı ($outputLabel · kayıt tepe %$peakLevel). Sesinizi duyduysanız ses hattı hazır."
+                }
+                emitState(finalMsg, micLevel = 0)
             } else {
                 selfTestState = "idle"
                 emitState(null, micLevel = 0)
@@ -696,6 +721,32 @@ class NearbyTelsizManager(
         }, "mokka-telsiz-selftest").apply {
             isDaemon = true
             start()
+        }
+    }
+
+    private fun detectAudioOutputLabel(): String {
+        val am = audioManager ?: return "Hoparlör"
+        return try {
+            val devices = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            val hasBt = devices.any {
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+            }
+            val hasWired = devices.any {
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+            }
+            when {
+                hasBt -> "Bluetooth / Araç"
+                hasWired -> "Kablolu / USB"
+                else -> "Telefon hoparlörü"
+            }
+        } catch (_: Exception) {
+            "Hoparlör"
         }
     }
 

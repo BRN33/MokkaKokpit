@@ -161,7 +161,13 @@ class MokkaMediaBrowserService : MediaBrowserService() {
                 Manifest.permission.ACCESS_FINE_LOCATION
             ) == PackageManager.PERMISSION_GRANTED
         ) {
-            handler.post { startLiveTracking() }
+            handler.post {
+                try {
+                    startLiveTracking()
+                } catch (_: Exception) {
+                    // Araç yeniden bağlanırken servisin düşmesini önle
+                }
+            }
         }
     }
 
@@ -182,7 +188,13 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         clientUid: Int,
         rootHints: Bundle?
     ): BrowserRoot {
-        return BrowserRoot(ROOT_ID, null)
+        // Android Auto'da sade gri liste yerine modern kart (grid) görünümü iste
+        val extras = Bundle().apply {
+            putBoolean(CONTENT_STYLE_SUPPORTED, true)
+            putInt(CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_GRID_ITEM_HINT_VALUE)
+            putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_GRID_ITEM_HINT_VALUE)
+        }
+        return BrowserRoot(ROOT_ID, extras)
     }
 
     override fun onLoadChildren(
@@ -191,30 +203,36 @@ class MokkaMediaBrowserService : MediaBrowserService() {
     ) {
         val items = when (parentId) {
             ROOT_ID -> mutableListOf(
-                browsableItem(FOLDER_ACTIONS, "Hızlı İşlem", "Canlı GPS, servis, yakıt ve yardım"),
-                browsableItem(FOLDER_SPECS, "Mokka Bilgi", "Lastik basıncı ve bakım aralığı")
+                playableItem(
+                    ID_LIVE_GPS,
+                    if (isTracking) "GPS Durdur ($currentSpeedKmh)" else "Canlı GPS",
+                    "Hız kadranı ve yön",
+                    "GPS",
+                    "#E11D2E"
+                ),
+                playableItem(ID_RESET_TRIP, "Seferi Sıfırla", "Mesafe ve süre", "0 KM", "#2563EB"),
+                playableItem(ID_FUEL, "Akaryakıt", "En yakın istasyon", "YAKIT", "#F59E0B"),
+                playableItem(ID_SERVICE, "Opel Servis", "Haritada ara", "SERV", "#64748B"),
+                playableItem(ID_ASSIST, "Yol Yardım", "444 67 35", "444", "#E11D2E"),
+                playableItem(ID_OPEN_PHONE, "Kokpiti Aç", "Tam ekran panel", "MOKKA", "#111827"),
+                browsableItem(FOLDER_SPECS, "Mokka Bilgi", "Lastik ve bakım", "BİLGİ", "#374151"),
+                browsableItem(FOLDER_ACTIONS, "Tüm İşlemler", "Şarj ve acil çağrı", "DAHA", "#1F2937")
             )
 
             FOLDER_ACTIONS -> mutableListOf(
-                playableItem(
-                    ID_LIVE_GPS,
-                    if (isTracking) "Canlı GPS Durdur ($currentSpeedKmh km/sa)" else "Canlı GPS Başlat",
-                    "Hız kadranı, pusula ve sefer mesafesi"
-                ),
-                playableItem(ID_RESET_TRIP, "Seferi Sıfırla", "Mesafe, süre ve maksimum hızı sıfırla"),
-                playableItem(ID_SERVICE, "Opel Yetkili Servis", "En yakın servise rota başlat"),
-                playableItem(ID_FUEL, "Akaryakıt İstasyonu", "Haritada ara ve rota başlat"),
-                playableItem(ID_CHARGE, "Şarj İstasyonu", "Mokka Elektrik şarj noktaları"),
-                playableItem(ID_ASSIST, "Opel Yol Yardım", "444 67 35 hattını ara"),
-                playableItem(ID_EMERGENCY, "Acil Çağrı (112)", "Acil arama ekranını aç"),
-                playableItem(ID_OPEN_PHONE, "Telefonda Kokpit", "Tam ekran hız ve tüketim paneli")
+                playableItem(ID_CHARGE, "Şarj Noktası", "Elektrikli araç şarjı", "ŞARJ", "#16A34A"),
+                playableItem(ID_EMERGENCY, "Acil (112)", "Acil arama ekranı", "112", "#DC2626"),
+                playableItem(ID_SERVICE, "Opel Servis", "Yetkili servis ara", "SERV", "#64748B"),
+                playableItem(ID_FUEL, "Akaryakıt", "En yakın istasyon", "YAKIT", "#F59E0B"),
+                playableItem(ID_ASSIST, "Yol Yardım", "444 67 35", "444", "#E11D2E"),
+                playableItem(ID_OPEN_PHONE, "Telefonda Aç", "Tam ekran kokpit", "TEL", "#111827")
             )
 
             FOLDER_SPECS -> mutableListOf(
-                playableItem(ID_SPEC_TIRES, "Ön 2.4 · Arka 2.2 bar", "Soğuk lastik basınç referansı"),
-                playableItem(ID_SPEC_SERVICE, "Periyodik Bakım", "Her 15.000 km veya 12 ayda bir"),
-                playableItem(ID_SPEC_BRAKE, "Fren Hidroliği", "Her 2 yılda bir kontrol önerilir"),
-                playableItem(ID_SPEC_TUV, "TÜVTÜRK Muayene", "İlk muayene 3 yıl sonunda")
+                playableItem(ID_SPEC_TIRES, "Ön 2.4 · Arka 2.2", "Lastik basıncı (bar)", "BAR", "#E11D2E"),
+                playableItem(ID_SPEC_SERVICE, "Periyodik Bakım", "15.000 km / 12 ay", "BAK", "#2563EB"),
+                playableItem(ID_SPEC_BRAKE, "Fren Hidroliği", "2 yılda bir kontrol", "FREN", "#F59E0B"),
+                playableItem(ID_SPEC_TUV, "TÜVTÜRK", "İlk muayene 3 yıl", "TÜV", "#4B5563")
             )
 
             else -> mutableListOf()
@@ -297,6 +315,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         pushLiveDashboard()
         handler.removeCallbacks(clockRunnable)
         handler.postDelayed(clockRunnable, 1000L)
+        notifyChildrenChanged(ROOT_ID)
         notifyChildrenChanged(FOLDER_ACTIONS)
     }
 
@@ -311,6 +330,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         updatePlaybackState(PlaybackState.STATE_PAUSED)
         val summary = String.format(Locale("tr", "TR"), "%.1f km · Maks %d km/sa", tripDistanceKm, maxSpeedKmh)
         updateNowPlaying("2024 Opel Mokka", summary, "Canlı GPS durduruldu · Devam için Oynat", mokkaArtBitmap)
+        notifyChildrenChanged(ROOT_ID)
         notifyChildrenChanged(FOLDER_ACTIONS)
     }
 
@@ -349,6 +369,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         timeText: String
     ): Bitmap? {
         val bmp = gaugeBitmap ?: return null
+        if (bmp.isRecycled) return null
         val canvas = gaugeCanvas ?: return null
 
         val w = bmp.width.toFloat()
@@ -502,26 +523,79 @@ class MokkaMediaBrowserService : MediaBrowserService() {
             .build()
     }
 
-    private fun browsableItem(id: String, title: String, subtitle: String): MediaBrowser.MediaItem {
+    private fun drawTileIcon(badgeText: String, accentHex: String): Bitmap? {
+        return try {
+            val size = 96
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565)
+            val canvas = Canvas(bmp)
+            canvas.drawColor(Color.parseColor("#090A0D"))
+
+            val accent = Color.parseColor(accentHex)
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 4f
+                color = accent
+            }
+            val rect = RectF(6f, 6f, size - 6f, size - 6f)
+            canvas.drawRoundRect(rect, 18f, 18f, borderPaint)
+
+            // İnce GS üst çizgisi
+            val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#E11D2E")
+            }
+            canvas.drawRoundRect(RectF(22f, 18f, size - 22f, 24f), 3f, 3f, barPaint)
+
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#F4F5F7")
+                textSize = if (badgeText.length >= 5) 19f else 24f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            canvas.drawText(badgeText, size / 2f, size / 2f + 12f, textPaint)
+            bmp
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun browsableItem(
+        id: String,
+        title: String,
+        subtitle: String,
+        badge: String,
+        accentHex: String
+    ): MediaBrowser.MediaItem {
         val desc = MediaDescription.Builder()
             .setMediaId(id)
             .setTitle(title)
             .setSubtitle(subtitle)
+            .setIconBitmap(drawTileIcon(badge, accentHex))
             .build()
         return MediaBrowser.MediaItem(desc, MediaBrowser.MediaItem.FLAG_BROWSABLE)
     }
 
-    private fun playableItem(id: String, title: String, subtitle: String): MediaBrowser.MediaItem {
+    private fun playableItem(
+        id: String,
+        title: String,
+        subtitle: String,
+        badge: String,
+        accentHex: String
+    ): MediaBrowser.MediaItem {
         val desc = MediaDescription.Builder()
             .setMediaId(id)
             .setTitle(title)
             .setSubtitle(subtitle)
+            .setIconBitmap(drawTileIcon(badge, accentHex))
             .build()
         return MediaBrowser.MediaItem(desc, MediaBrowser.MediaItem.FLAG_PLAYABLE)
     }
 
     companion object {
         private const val SPEED_LIMIT_KMH = 130
+        private const val CONTENT_STYLE_SUPPORTED = "android.media.browse.CONTENT_STYLE_SUPPORTED"
+        private const val CONTENT_STYLE_BROWSABLE_HINT = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT"
+        private const val CONTENT_STYLE_PLAYABLE_HINT = "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT"
+        private const val CONTENT_STYLE_GRID_ITEM_HINT_VALUE = 2
         private const val ROOT_ID = "mokka_root"
         private const val FOLDER_ACTIONS = "folder_actions"
         private const val FOLDER_SPECS = "folder_specs"

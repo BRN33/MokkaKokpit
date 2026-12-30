@@ -11,8 +11,8 @@ android {
         applicationId = "com.mokka.kokpit"
         minSdk = 24
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.8.1"
+        versionCode = 14
+        versionName = "1.8.2"
     }
 
     val releaseKeystorePath = System.getenv("RELEASE_KEYSTORE_PATH")

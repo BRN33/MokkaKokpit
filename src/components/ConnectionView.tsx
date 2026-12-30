@@ -707,7 +707,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
                 Android Auto APK Projesini İndir (.zip)
               </h3>
               <p className="text-xs leading-relaxed text-[#9AA4B2] max-w-2xl">
-                v1.8.1 paketi; anlık Konum/Bluetooth/Wi-Fi algılama, tek telefonla Yankı Testi destekli P2P Konvoy Telsizi, sabit APK imzası ve galeriden özel araç fotoğrafı seçme özelliğini içerir.
+                v1.8.2 paketi; araç Bluetooth uyumlu Telsiz mikrofon düzeltmesi, Android Auto kart (grid) görünümü, güncelleme sonrası otomatik önbellek temizliği ve sabit APK imzasını içerir.
               </p>
             </div>
             <button
