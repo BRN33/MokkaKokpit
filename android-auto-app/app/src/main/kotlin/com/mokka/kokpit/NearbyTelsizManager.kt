@@ -31,53 +31,81 @@ import com.google.android.gms.nearby.connection.PayloadTransferUpdate
 import com.google.android.gms.nearby.connection.Strategy
 import org.json.JSONArray
 import org.json.JSONObject
+import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
  * İnternetsiz P2P Konvoy Telsizi (Google Nearby Connections API - Strategy.P2P_CLUSTER).
- * - Bluetooth LE ile eşleşmesiz keşif, Wi-Fi Direct / BT üzerinden düşük gecikmeli ses aktarımı.
- * - 16 kHz Mono 16-bit PCM (Payload.fromBytes) ile anlık Bas-Konuş / Dokun-Konuş desteği.
- * - Gelen ses geldiğinde AudioFocus ducking yaparak araç hoparlörlerinden (Bluetooth medya çıkışı) oynatır.
+ * - Gerçek zamanlı paket başlığı (type + talkId + seq) ile eski/kuyrukta bekleyen sesleri atar.
+ * - Gönderici tarafında in-flight sınırı, alıcı tarafında sınırlı jitter buffer ve anlık flush uygular.
+ * - 16 kHz Mono 16-bit PCM (100 ms paketler) ile düşük gecikmeli Bas-Konuş / Dokun-Konuş sağlar.
  */
 class NearbyTelsizManager(
     private val context: Context,
     private val onEvent: (JSONObject) -> Unit
 ) {
+    private data class VoiceFrame(
+        val talkId: Int,
+        val seq: Int,
+        val receivedAtMs: Long,
+        val pcm: ByteArray
+    )
+
     private val connectionsClient = Nearby.getConnectionsClient(context)
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val playbackExecutor = Executors.newSingleThreadExecutor()
 
     private val isRunning = AtomicBoolean(false)
     private val isTalking = AtomicBoolean(false)
     private val isReleased = AtomicBoolean(false)
     private val selfTestCancel = AtomicBoolean(false)
+    private val inFlightPayloads = AtomicInteger(0)
+    private val activeSendPayloadIds = ConcurrentHashMap<Long, Long>()
+
     @Volatile
     private var selfTestState = "idle"
     private var selfTestThread: Thread? = null
 
+    @Volatile
     private var activeChannel = "genel"
+    @Volatile
     private var localNickname = "Mokka"
+    @Volatile
     private var activeServiceId = "$SERVICE_PREFIX.genel"
 
     private val connectedPeers = ConcurrentHashMap<String, String>()
     private val pendingPeers = ConcurrentHashMap<String, String>()
     private val connectingIds = CopyOnWriteArraySet<String>()
 
+    // Gerçek zamanlı alıcı kuyruğu (en fazla 6 paket ≈ 600 ms)
+    private val voiceQueue = LinkedBlockingQueue<VoiceFrame>(MAX_JITTER_FRAMES)
+    private val playbackLock = Any()
+    private var playbackThread: Thread? = null
+    @Volatile
+    private var currentIncomingTalkId = 0
+    @Volatile
+    private var lastQueuedSeq = -1
+    @Volatile
+    private var lastIncomingEmitMs = 0L
+
     private var audioRecord: AudioRecord? = null
     private var recordThread: Thread? = null
     private var audioTrack: AudioTrack? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var hasAudioFocus = false
+    @Volatile
     private var lastIncomingActive = false
+    @Volatile
     private var lastSpeakerName = ""
+    @Volatile
     private var lastIncomingLevel = 0
-    private var lastIncomingEmitMs = 0L
 
     private val stopIncomingRunnable = Runnable {
         if (lastIncomingActive) {
@@ -91,43 +119,94 @@ class NearbyTelsizManager(
 
     private val payloadCallback = object : PayloadCallback() {
         override fun onPayloadReceived(endpointId: String, payload: Payload) {
+            if (!isRunning.get() || isReleased.get()) return
             if (payload.type != Payload.Type.BYTES) return
             val bytes = payload.asBytes() ?: return
             if (bytes.isEmpty()) return
 
             val packetType = bytes[0]
-            if (packetType == TYPE_END) {
-                mainHandler.removeCallbacks(stopIncomingRunnable)
-                mainHandler.post(stopIncomingRunnable)
-                return
-            }
-            if (packetType != TYPE_VOICE || bytes.size <= 3) return
+            when (packetType) {
+                TYPE_START -> {
+                    val talkId = if (bytes.size >= 5) readInt(bytes, 1) else 0
+                    resetIncomingStream(talkId)
+                    return
+                }
+                TYPE_END -> {
+                    val endTalkId = if (bytes.size >= 5) readInt(bytes, 1) else currentIncomingTalkId
+                    if (endTalkId == currentIncomingTalkId || endTalkId == 0) {
+                        // Kısa kuyruğun doğal bitişi için kısa zaman aşımı kur
+                        mainHandler.removeCallbacks(stopIncomingRunnable)
+                        mainHandler.postDelayed(stopIncomingRunnable, END_GRACE_MS)
+                    }
+                    return
+                }
+                TYPE_VOICE -> {
+                    val hasHeader = bytes.size > HEADER_BYTES
+                    if (!hasHeader && bytes.size <= 3) return
 
-            val pcmLength = bytes.size - 1
-            val speaker = connectedPeers[endpointId] ?: "Yakındaki Araç"
-            val level = computeRmsPercent(bytes, 1, pcmLength)
+                    val talkId: Int
+                    val seq: Int
+                    val pcmOffset: Int
+                    if (hasHeader) {
+                        talkId = readInt(bytes, 1)
+                        seq = readInt(bytes, 5)
+                        pcmOffset = HEADER_BYTES
+                    } else {
+                        // Eski istemci sürümü uyumu (1 byte type + PCM)
+                        talkId = 0
+                        seq = -1
+                        pcmOffset = 1
+                    }
 
-            playbackExecutor.execute {
-                if (!isRunning.get() || isReleased.get()) return@execute
-                requestPlaybackAudioFocus()
-                writePcmToTrack(bytes, 1, pcmLength)
-            }
+                    val pcmLength = bytes.size - pcmOffset
+                    if (pcmLength <= 1) return
 
-            mainHandler.removeCallbacks(stopIncomingRunnable)
-            mainHandler.postDelayed(stopIncomingRunnable, INCOMING_TIMEOUT_MS)
+                    // Yeni bir konuşma başladıysa önceki ses tamponunu anında temizle
+                    if (talkId != 0 && talkId != currentIncomingTalkId) {
+                        resetIncomingStream(talkId)
+                    } else if (seq >= 0 && seq <= lastQueuedSeq) {
+                        // Sırası geçmiş / gecikmeli eski paketi at
+                        return
+                    }
+                    if (seq >= 0) lastQueuedSeq = seq
 
-            val now = System.currentTimeMillis()
-            if (!lastIncomingActive || lastSpeakerName != speaker || now - lastIncomingEmitMs > 120L) {
-                lastIncomingActive = true
-                lastSpeakerName = speaker
-                lastIncomingLevel = level
-                lastIncomingEmitMs = now
-                emitState(null)
+                    val pcm = ByteArray(pcmLength)
+                    System.arraycopy(bytes, pcmOffset, pcm, 0, pcmLength)
+                    val frame = VoiceFrame(talkId, seq, System.currentTimeMillis(), pcm)
+
+                    // Kuyruk doluysa en eski paketi düşür ki eski ses asla birikmesin
+                    while (!voiceQueue.offer(frame)) {
+                        voiceQueue.poll()
+                    }
+
+                    val speaker = connectedPeers[endpointId] ?: "Yakındaki Araç"
+                    val level = computeRmsPercent(pcm, 0, pcmLength)
+                    mainHandler.removeCallbacks(stopIncomingRunnable)
+                    mainHandler.postDelayed(stopIncomingRunnable, INCOMING_TIMEOUT_MS)
+
+                    val now = System.currentTimeMillis()
+                    if (!lastIncomingActive || lastSpeakerName != speaker || now - lastIncomingEmitMs > 120L) {
+                        lastIncomingActive = true
+                        lastSpeakerName = speaker
+                        lastIncomingLevel = level
+                        lastIncomingEmitMs = now
+                        emitState(null)
+                    }
+                }
             }
         }
 
         override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) {
-            // Anlık byte paketlerinde ek işlem gerekmez
+            val status = update.status
+            if (status == PayloadTransferUpdate.Status.SUCCESS ||
+                status == PayloadTransferUpdate.Status.FAILURE ||
+                status == PayloadTransferUpdate.Status.CANCELED
+            ) {
+                if (activeSendPayloadIds.remove(update.payloadId) != null) {
+                    val v = inFlightPayloads.decrementAndGet()
+                    if (v < 0) inFlightPayloads.set(0)
+                }
+            }
         }
     }
 
@@ -162,6 +241,11 @@ class NearbyTelsizManager(
             connectingIds.remove(endpointId)
             pendingPeers.remove(endpointId)
             val removed = connectedPeers.remove(endpointId)
+            if (connectedPeers.isEmpty()) {
+                resetIncomingStream(0)
+                mainHandler.removeCallbacks(stopIncomingRunnable)
+                mainHandler.post(stopIncomingRunnable)
+            }
             if (removed != null) {
                 emitState("$removed ayrıldı.")
             } else {
@@ -174,7 +258,7 @@ class NearbyTelsizManager(
         override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
             if (!isRunning.get()) return
             if (info.serviceId != activeServiceId) return
-            if (connectedPeers.containsKey(endpointId) || connectingIds.contains(endpointId)) return
+            if (connectedPeers.containsKey(endpointId) || connectingIds.containsKey(endpointId)) return
             if (connectedPeers.size >= MAX_PEERS) return
 
             connectingIds.add(endpointId)
@@ -192,6 +276,40 @@ class NearbyTelsizManager(
         }
     }
 
+    private fun startPlaybackLoop() {
+        if (playbackThread?.isAlive == true) return
+        playbackThread = Thread({
+            while (isRunning.get() && !isReleased.get()) {
+                val frame = try {
+                    voiceQueue.poll(150L, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    break
+                } ?: continue
+
+                // Bayat paketi (> 650 ms) kesinlikle oynatma — eski ses yankısını önler
+                val ageMs = System.currentTimeMillis() - frame.receivedAtMs
+                if (ageMs > MAX_PACKET_AGE_MS) continue
+                if (frame.talkId != 0 && currentIncomingTalkId != 0 && frame.talkId != currentIncomingTalkId) {
+                    continue
+                }
+
+                requestPlaybackAudioFocus()
+                writePcmToTrack(frame.pcm, 0, frame.pcm.size)
+            }
+        }, "mokka-telsiz-play").apply {
+            isDaemon = true
+            priority = Thread.MAX_PRIORITY - 1
+            start()
+        }
+    }
+
+    private fun resetIncomingStream(newTalkId: Int) {
+        currentIncomingTalkId = newTalkId
+        lastQueuedSeq = -1
+        voiceQueue.clear()
+        flushAudioTrack()
+    }
+
     fun start(rawChannel: String, rawNickname: String) {
         if (isReleased.get()) return
         if (!hasRequiredPermissions()) {
@@ -205,6 +323,9 @@ class NearbyTelsizManager(
         localNickname = sanitizeNickname(rawNickname)
         activeServiceId = "$SERVICE_PREFIX.$activeChannel"
         isRunning.set(true)
+        inFlightPayloads.set(0)
+        activeSendPayloadIds.clear()
+        startPlaybackLoop()
 
         val advertisingOptions = AdvertisingOptions.Builder()
             .setStrategy(Strategy.P2P_CLUSTER)
@@ -244,6 +365,11 @@ class NearbyTelsizManager(
     private fun stopInternal(emitAfter: Boolean) {
         stopTalkingInternal(sendEndPacket = false)
         isRunning.set(false)
+        playbackThread?.interrupt()
+        playbackThread = null
+        resetIncomingStream(0)
+        inFlightPayloads.set(0)
+        activeSendPayloadIds.clear()
         try {
             connectionsClient.stopAdvertising()
         } catch (_: Exception) {
@@ -271,6 +397,9 @@ class NearbyTelsizManager(
         }
     }
 
+    @Volatile
+    private var currentSendTalkId = 0
+
     @SuppressLint("MissingPermission")
     fun startTalking() {
         if (!isRunning.get()) {
@@ -285,15 +414,17 @@ class NearbyTelsizManager(
         }
         if (isTalking.getAndSet(true)) return
 
+        // Kendi konuşmamıza geçerken bekleyen eski gelen sesleri temizle
+        resetIncomingStream(0)
+
         val minBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
-        val bufferSize = maxOf(minBuf * 2, CHUNK_BYTES * 2, 4096)
+        val bufferSize = maxOf(minBuf * 2, CHUNK_BYTES * 2, 6400)
 
         val recorder = try {
-            // MIC kaynağı araç Bluetooth / Android Auto bağlıyken ölü SCO kanalına takılmadan gerçek mikrofonu alır
             AudioRecord(
                 MediaRecorder.AudioSource.MIC,
                 SAMPLE_RATE,
@@ -314,6 +445,15 @@ class NearbyTelsizManager(
             return
         }
 
+        val talkId = ((System.currentTimeMillis() and 0x7FFFFFFFL).toInt()).let { if (it == 0) 1 else it }
+        currentSendTalkId = talkId
+
+        // Karşı tarafların eski kuyruk tamponunu anında temizlemesi için START paketi gönder
+        val initialPeers = connectedPeers.keys.toList()
+        if (initialPeers.isNotEmpty()) {
+            sendControlPacket(initialPeers, TYPE_START, talkId)
+        }
+
         audioRecord = recorder
         try {
             recorder.startRecording()
@@ -327,12 +467,13 @@ class NearbyTelsizManager(
 
         emitState(
             if (connectedPeers.isEmpty()) "Konuşuluyor (henüz bağlı cihaz yok)..."
-            else "Ses ${connectedPeers.size} cihaza iletiliyor...",
+            else "Ses ${connectedPeers.size} cihaza canlı iletiliyor...",
             micLevel = 0
         )
 
         recordThread = Thread({
             val pcmBuf = ByteArray(CHUNK_BYTES)
+            var seq = 0
             var lastMeterEmit = 0L
             while (isTalking.get() && isRunning.get() && !isReleased.get()) {
                 val read = try {
@@ -341,18 +482,47 @@ class NearbyTelsizManager(
                     break
                 }
                 if (read > 0) {
-                    val peers = connectedPeers.keys.toList()
-                    if (peers.isNotEmpty()) {
-                        val packet = ByteArray(1 + read)
-                        packet[0] = TYPE_VOICE
-                        System.arraycopy(pcmBuf, 0, packet, 1, read)
-                        try {
-                            connectionsClient.sendPayload(peers, Payload.fromBytes(packet))
-                        } catch (_: Exception) {
-                            // Geçici kopma
+                    val now = System.currentTimeMillis()
+                    // Çok uzun süre takılı kalan eski in-flight kayıtlarını temizle (1.5 sn+)
+                    if (activeSendPayloadIds.isNotEmpty()) {
+                        val iter = activeSendPayloadIds.entries.iterator()
+                        while (iter.hasNext()) {
+                            val e = iter.next()
+                            if (now - e.value > STALE_INFLIGHT_MS) {
+                                iter.remove()
+                                val v = inFlightPayloads.decrementAndGet()
+                                if (v < 0) inFlightPayloads.set(0)
+                            }
                         }
                     }
-                    val now = System.currentTimeMillis()
+
+                    val peers = connectedPeers.keys.toList()
+                    // Bluetooth yavaşladığında kuyruk şişmesini önlemek için in-flight sınırı uygula
+                    if (peers.isNotEmpty() && inFlightPayloads.get() < MAX_INFLIGHT_PAYLOADS) {
+                        val packet = ByteArray(HEADER_BYTES + read)
+                        packet[0] = TYPE_VOICE
+                        writeInt(packet, 1, talkId)
+                        writeInt(packet, 5, seq++)
+                        System.arraycopy(pcmBuf, 0, packet, HEADER_BYTES, read)
+                        val payload = Payload.fromBytes(packet)
+                        activeSendPayloadIds[payload.id] = now
+                        inFlightPayloads.incrementAndGet()
+                        try {
+                            connectionsClient.sendPayload(peers, payload)
+                                .addOnFailureListener {
+                                    if (activeSendPayloadIds.remove(payload.id) != null) {
+                                        val v = inFlightPayloads.decrementAndGet()
+                                        if (v < 0) inFlightPayloads.set(0)
+                                    }
+                                }
+                        } catch (_: Exception) {
+                            if (activeSendPayloadIds.remove(payload.id) != null) {
+                                val v = inFlightPayloads.decrementAndGet()
+                                if (v < 0) inFlightPayloads.set(0)
+                            }
+                        }
+                    }
+
                     if (now - lastMeterEmit >= 110L) {
                         lastMeterEmit = now
                         val level = computeRmsPercent(pcmBuf, 0, read)
@@ -372,6 +542,7 @@ class NearbyTelsizManager(
 
     private fun stopTalkingInternal(sendEndPacket: Boolean) {
         val wasTalking = isTalking.getAndSet(false)
+        val finishedTalkId = currentSendTalkId
         try {
             recordThread?.join(250L)
         } catch (_: InterruptedException) {
@@ -395,24 +566,47 @@ class NearbyTelsizManager(
         if (sendEndPacket && wasTalking && isRunning.get()) {
             val peers = connectedPeers.keys.toList()
             if (peers.isNotEmpty()) {
-                try {
-                    connectionsClient.sendPayload(peers, Payload.fromBytes(byteArrayOf(TYPE_END)))
-                } catch (_: Exception) {
-                }
+                sendControlPacket(peers, TYPE_END, finishedTalkId)
             }
             emitState(null, micLevel = 0)
         }
     }
 
-    private fun writePcmToTrack(data: ByteArray, offset: Int, length: Int) {
-        val track = ensureAudioTrack() ?: return
+    private fun sendControlPacket(peers: List<String>, type: Byte, talkId: Int) {
+        val buf = ByteArray(5)
+        buf[0] = type
+        writeInt(buf, 1, talkId)
         try {
-            if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                track.play()
-            }
-            track.write(data, offset, length)
+            connectionsClient.sendPayload(peers, Payload.fromBytes(buf))
         } catch (_: Exception) {
-            releaseAudioTrack()
+        }
+    }
+
+    private fun writePcmToTrack(data: ByteArray, offset: Int, length: Int) {
+        synchronized(playbackLock) {
+            val track = ensureAudioTrack() ?: return
+            try {
+                if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                    track.play()
+                }
+                track.write(data, offset, length, AudioTrack.WRITE_BLOCKING)
+            } catch (_: Exception) {
+                releaseAudioTrackLocked()
+            }
+        }
+    }
+
+    private fun flushAudioTrack() {
+        synchronized(playbackLock) {
+            audioTrack?.let { track ->
+                try {
+                    if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                        track.pause()
+                        track.flush()
+                    }
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 
@@ -438,7 +632,7 @@ class NearbyTelsizManager(
             val track = AudioTrack.Builder()
                 .setAudioAttributes(attrs)
                 .setAudioFormat(format)
-                .setBufferSizeInBytes(maxOf(minBuf * 2, 8192))
+                .setBufferSizeInBytes(maxOf(minBuf, 6400))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
             if (track.state == AudioTrack.STATE_INITIALIZED) {
@@ -454,9 +648,17 @@ class NearbyTelsizManager(
     }
 
     private fun releaseAudioTrack() {
+        synchronized(playbackLock) {
+            releaseAudioTrackLocked()
+        }
+    }
+
+    private fun releaseAudioTrackLocked() {
         audioTrack?.let { track ->
             try {
                 if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                    track.pause()
+                    track.flush()
                     track.stop()
                 }
             } catch (_: Exception) {
@@ -576,15 +778,14 @@ class NearbyTelsizManager(
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
             )
-            val bufferSize = maxOf(minBuf * 2, CHUNK_BYTES * 2, 4096)
+            val bufferSize = maxOf(minBuf * 2, CHUNK_BYTES * 2, 6400)
             val recordedChunks = ArrayList<ByteArray>()
             var totalBytes = 0
             var peakLevel = 0
-            val maxBytes = SAMPLE_RATE * 2 * 3 // 3 saniye @ 16kHz 16-bit mono
+            val maxBytes = SAMPLE_RATE * 2 * 3
 
             var rec: AudioRecord? = null
             try {
-                // Araç Bluetooth bağlıyken sessiz SCO kanalından kaçınmak için MIC kaynağını kullan
                 rec = AudioRecord(
                     MediaRecorder.AudioSource.MIC,
                     SAMPLE_RATE,
@@ -598,7 +799,7 @@ class NearbyTelsizManager(
                     return@Thread
                 }
                 rec.startRecording()
-                val buf = ByteArray(CHUNK_BYTES)
+                val buf = ByteArray(1600)
                 var lastEmit = 0L
                 while (totalBytes < maxBytes && !selfTestCancel.get() && !isReleased.get()) {
                     val read = rec.read(buf, 0, buf.size)
@@ -681,7 +882,6 @@ class NearbyTelsizManager(
                             emitState(null, micLevel = computeRmsPercent(chunk, 0, chunk.size))
                         }
                     }
-                    // Son hecelerin kesilmemesi için kısa boşaltma beklemesi
                     if (!selfTestCancel.get() && !isReleased.get()) {
                         Thread.sleep(320L)
                     }
@@ -797,17 +997,31 @@ class NearbyTelsizManager(
         if (isReleased.getAndSet(true)) return
         stopSelfTest()
         stopInternal(emitAfter = false)
-        playbackExecutor.shutdownNow()
     }
 
     companion object {
         private const val SERVICE_PREFIX = "com.mokka.kokpit.telsiz"
         private const val SAMPLE_RATE = 16000
-        private const val CHUNK_BYTES = 1600 // 50 ms @ 16kHz 16-bit mono
+        private const val CHUNK_BYTES = 3200 // 100 ms @ 16kHz 16-bit mono (düşük paket yükü)
+        private const val HEADER_BYTES = 9 // 1 byte type + 4 byte talkId + 4 byte seq
         private const val MAX_PEERS = 6
-        private const val INCOMING_TIMEOUT_MS = 650L
+        private const val MAX_JITTER_FRAMES = 6 // en fazla ~600 ms gecikme tamponu
+        private const val MAX_PACKET_AGE_MS = 650L
+        private const val MAX_INFLIGHT_PAYLOADS = 4
+        private const val STALE_INFLIGHT_MS = 1500L
+        private const val INCOMING_TIMEOUT_MS = 850L
+        private const val END_GRACE_MS = 300L
         private const val TYPE_VOICE: Byte = 0x01
         private const val TYPE_END: Byte = 0x02
+        private const val TYPE_START: Byte = 0x03
+
+        private fun writeInt(buf: ByteArray, offset: Int, value: Int) {
+            ByteBuffer.wrap(buf, offset, 4).putInt(value)
+        }
+
+        private fun readInt(buf: ByteArray, offset: Int): Int {
+            return ByteBuffer.wrap(buf, offset, 4).int
+        }
 
         private fun sanitizeChannel(raw: String): String {
             val cleaned = raw.lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.take(16)

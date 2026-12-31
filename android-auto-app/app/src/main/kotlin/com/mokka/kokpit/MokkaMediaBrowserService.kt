@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.location.Location
@@ -30,8 +31,11 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Android Auto "Bilinmeyen kaynaklar" (Unknown Sources) desteği için
- * canlı GPS hız göstergeli ve Pure Panel tasarımlı MediaBrowserService.
+ * Android Auto "Bilinmeyen kaynaklar" uyumlu MediaBrowserService.
+ * - Üst sekme çubuğunda yalnızca 3 net sekme (Kokpit · Yardım · Bilgi) — tekrar eden "Diğer" yok.
+ * - Sekme simgeleri şeffaf tek renk vektör çizimdir (beyaz kare sorunu oluşmaz).
+ * - Her sekmede 4 sade kart bulunur; tek satırda kesilmeden görünür.
+ * - Oynatılıyor ekranında yüksek kontrastlı hız kadranı ve yol üzerinde ilerleyen araç göstergesi çizer.
  */
 class MokkaMediaBrowserService : MediaBrowserService() {
 
@@ -41,6 +45,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
     private var gaugeBitmap: Bitmap? = null
     private var gaugeCanvas: Canvas? = null
     private val tileIconCache = mutableMapOf<String, Bitmap>()
+    private val tabIconCache = mutableMapOf<String, Bitmap>()
 
     private val handler = Handler(Looper.getMainLooper())
     private var isTracking = false
@@ -51,11 +56,15 @@ class MokkaMediaBrowserService : MediaBrowserService() {
     private var currentHeading: Float? = null
     private var currentAltitudeM: Int? = null
     private var tripDistanceKm = 0.0
+    private var roadPhase = 0f
     private var lastMetadataPushMs = 0L
 
     private val clockRunnable = object : Runnable {
         override fun run() {
             if (!isTracking) return
+            if (currentSpeedKmh > 0) {
+                roadPhase = (roadPhase + (currentSpeedKmh / 140f).coerceIn(0.08f, 0.45f)) % 1f
+            }
             pushLiveDashboard()
             handler.postDelayed(this, 1000L)
         }
@@ -83,9 +92,9 @@ class MokkaMediaBrowserService : MediaBrowserService() {
 
             lastLocation?.let { prev ->
                 val meters = prev.distanceTo(location)
-                // GPS sapmalarını filtrele (8m altı / gerçek dışı sıçrama üstü)
                 if (meters in 8f..1500f) {
                     tripDistanceKm += meters / 1000.0
+                    roadPhase = (roadPhase + (meters / 120f).coerceIn(0.05f, 0.35f)) % 1f
                     lastLocation = location
                 }
             } ?: run {
@@ -120,7 +129,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
 
         locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         mokkaArtBitmap = loadMokkaArt()
-        gaugeBitmap = Bitmap.createBitmap(384, 384, Bitmap.Config.RGB_565)
+        gaugeBitmap = Bitmap.createBitmap(512, 512, Bitmap.Config.RGB_565)
         gaugeCanvas = gaugeBitmap?.let { Canvas(it) }
 
         mediaSession = MediaSession(this, "MokkaKokpitMediaSession").apply {
@@ -157,7 +166,6 @@ class MokkaMediaBrowserService : MediaBrowserService() {
 
         sessionToken = mediaSession.sessionToken
 
-        // Konum izni zaten verilmişse Android Auto bağlantısında canlı GPS otomatik başlasın
         if (ContextCompat.checkSelfPermission(
                 this,
                 Manifest.permission.ACCESS_FINE_LOCATION
@@ -182,10 +190,10 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         gaugeBitmap?.recycle()
         gaugeBitmap = null
         gaugeCanvas = null
-        tileIconCache.values.forEach { bmp ->
-            if (!bmp.isRecycled) bmp.recycle()
-        }
+        tileIconCache.values.forEach { if (!it.isRecycled) it.recycle() }
         tileIconCache.clear()
+        tabIconCache.values.forEach { if (!it.isRecycled) it.recycle() }
+        tabIconCache.clear()
         super.onDestroy()
     }
 
@@ -211,36 +219,38 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         result: Result<MutableList<MediaBrowser.MediaItem>>
     ) {
         val items = when (parentId) {
+            // Yalnızca 3 sekme: Android Auto "Diğer | Diğer" tekrarını önler
             ROOT_ID -> mutableListOf(
+                tabItem(FOLDER_QUICK, "Kokpit", "speed"),
+                tabItem(FOLDER_ACTIONS, "Yardım", "phone"),
+                tabItem(FOLDER_SPECS, "Bilgi", "info")
+            )
+
+            // Her sekmede tam 4 kart: 7" Mokka ekranında tek satırda kesilmeden sığar
+            FOLDER_QUICK -> mutableListOf(
                 playableItem(
                     ID_LIVE_GPS,
-                    if (isTracking) "GPS ($currentSpeedKmh)" else "Canlı GPS",
-                    "Hız kadranı",
+                    if (isTracking) "$currentSpeedKmh km/sa" else "Canlı GPS",
+                    if (isTracking) "Durdur" else "Hız kadranı",
                     "speed",
                     "#E11D2E"
                 ),
                 playableItem(ID_RESET_TRIP, "Sıfırla", "Sefer sayacı", "reset", "#3B82F6"),
-                playableItem(ID_FUEL, "Akaryakıt", "Yakın istasyon", "fuel", "#F59E0B"),
-                playableItem(ID_SERVICE, "Servis", "Opel yetkili", "service", "#94A3B8"),
-                playableItem(ID_ASSIST, "Yol Yardım", "444 67 35", "phone", "#E11D2E"),
-                playableItem(ID_OPEN_PHONE, "Kokpiti Aç", "Tam ekran", "screen", "#E5E7EB"),
-                browsableItem(FOLDER_SPECS, "Araç Bilgi", "Lastik · Bakım", "info", "#9CA3AF"),
-                browsableItem(FOLDER_ACTIONS, "Diğer", "Şarj · 112", "grid", "#64748B")
+                playableItem(ID_FUEL, "Akaryakıt", "İstasyon bul", "fuel", "#F59E0B"),
+                playableItem(ID_OPEN_PHONE, "Kokpiti Aç", "Tam ekran", "screen", "#E5E7EB")
             )
 
             FOLDER_ACTIONS -> mutableListOf(
-                playableItem(ID_CHARGE, "Şarj Noktası", "EV istasyon", "bolt", "#22C55E"),
-                playableItem(ID_EMERGENCY, "Acil 112", "Arama başlat", "alert", "#EF4444"),
-                playableItem(ID_SERVICE, "Opel Servis", "Haritada ara", "service", "#94A3B8"),
-                playableItem(ID_FUEL, "Akaryakıt", "Yakın istasyon", "fuel", "#F59E0B"),
                 playableItem(ID_ASSIST, "Yol Yardım", "444 67 35", "phone", "#E11D2E"),
-                playableItem(ID_OPEN_PHONE, "Kokpiti Aç", "Telefonda aç", "screen", "#E5E7EB")
+                playableItem(ID_EMERGENCY, "Acil 112", "Hızlı arama", "alert", "#EF4444"),
+                playableItem(ID_SERVICE, "Servis", "Opel yetkili", "service", "#94A3B8"),
+                playableItem(ID_CHARGE, "Şarj", "EV nokta", "bolt", "#22C55E")
             )
 
             FOLDER_SPECS -> mutableListOf(
-                playableItem(ID_SPEC_TIRES, "Ön 2.4 / Arka 2.2", "Lastik (bar)", "tire", "#E11D2E"),
-                playableItem(ID_SPEC_SERVICE, "15.000 km", "Periyodik bakım", "service", "#3B82F6"),
-                playableItem(ID_SPEC_BRAKE, "2 Yılda Bir", "Fren hidroliği", "alert", "#F59E0B"),
+                playableItem(ID_SPEC_TIRES, "2.4 · 2.2", "Lastik (bar)", "tire", "#E11D2E"),
+                playableItem(ID_SPEC_SERVICE, "15.000 km", "Bakım", "service", "#3B82F6"),
+                playableItem(ID_SPEC_BRAKE, "2 Yılda Bir", "Fren sıvısı", "alert", "#F59E0B"),
                 playableItem(ID_SPEC_TUV, "3 Yıl", "TÜVTÜRK", "info", "#94A3B8")
             )
 
@@ -324,8 +334,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         pushLiveDashboard()
         handler.removeCallbacks(clockRunnable)
         handler.postDelayed(clockRunnable, 1000L)
-        notifyChildrenChanged(ROOT_ID)
-        notifyChildrenChanged(FOLDER_ACTIONS)
+        notifyChildrenChanged(FOLDER_QUICK)
     }
 
     private fun stopLiveTracking() {
@@ -339,14 +348,14 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         updatePlaybackState(PlaybackState.STATE_PAUSED)
         val summary = String.format(Locale("tr", "TR"), "%.1f km · Maks %d km/sa", tripDistanceKm, maxSpeedKmh)
         updateNowPlaying("2024 Opel Mokka", summary, "Canlı GPS durduruldu · Devam için Oynat", mokkaArtBitmap)
-        notifyChildrenChanged(ROOT_ID)
-        notifyChildrenChanged(FOLDER_ACTIONS)
+        notifyChildrenChanged(FOLDER_QUICK)
     }
 
     private fun resetTripStats() {
         tripDistanceKm = 0.0
         maxSpeedKmh = currentSpeedKmh
         lastLocation = null
+        roadPhase = 0f
         startTimeMs = if (isTracking) System.currentTimeMillis() else 0L
         if (isTracking) {
             pushLiveDashboard()
@@ -384,8 +393,8 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         val w = bmp.width.toFloat()
         val h = bmp.height.toFloat()
         val cx = w / 2f
-        val cy = h / 2f
-        val radius = 148f
+        val cy = h / 2f - 28f
+        val radius = 186f
         val isOverLimit = speedKmh > SPEED_LIMIT_KMH
         val accentColor = if (isOverLimit) Color.parseColor("#FF3B4E") else Color.parseColor("#E11D2E")
 
@@ -394,55 +403,80 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         val arcBounds = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
         val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 20f
+            strokeWidth = 24f
             strokeCap = Paint.Cap.ROUND
             color = Color.parseColor("#1E222B")
         }
-        canvas.drawArc(arcBounds, 140f, 260f, false, trackPaint)
+        canvas.drawArc(arcBounds, 145f, 250f, false, trackPaint)
 
         val clamped = speedKmh.coerceIn(0, 200)
         if (clamped > 0) {
             val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 20f
+                strokeWidth = 24f
                 strokeCap = Paint.Cap.ROUND
                 color = accentColor
             }
-            val sweep = (clamped / 200f) * 260f
-            canvas.drawArc(arcBounds, 140f, sweep, false, activePaint)
+            val sweep = (clamped / 200f) * 250f
+            canvas.drawArc(arcBounds, 145f, sweep, false, activePaint)
         }
 
         val speedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (isOverLimit) Color.parseColor("#FF6B78") else Color.parseColor("#F4F5F7")
-            textSize = 104f
+            textSize = 148f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        canvas.drawText(speedKmh.toString(), cx, cy + 20f, speedPaint)
+        canvas.drawText(speedKmh.toString(), cx, cy + 44f, speedPaint)
 
         val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#9CA3AF")
-            textSize = 22f
+            textSize = 30f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
-        canvas.drawText("km/sa", cx, cy + 58f, unitPaint)
+        canvas.drawText("km/sa", cx, cy + 88f, unitPaint)
+
+        // Alt bölüm: mini yol şeridi üzerinde GPS hızına göre ilerleyen Mokka işareti
+        val roadY = h - 78f
+        val roadLeft = 56f
+        val roadRight = w - 56f
+        val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1E222B")
+        }
+        canvas.drawRoundRect(RectF(roadLeft, roadY - 10f, roadRight, roadY + 10f), 10f, 10f, roadPaint)
+
+        val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#4B5563")
+            strokeWidth = 4f
+            strokeCap = Paint.Cap.ROUND
+        }
+        var dx = roadLeft + 20f
+        while (dx < roadRight - 24f) {
+            canvas.drawLine(dx, roadY, dx + 18f, roadY, dashPaint)
+            dx += 38f
+        }
+
+        val carX = roadLeft + 24f + (roadRight - roadLeft - 48f) * roadPhase.coerceIn(0f, 1f)
+        val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentColor
+            strokeWidth = 6f
+            strokeCap = Paint.Cap.ROUND
+        }
+        canvas.drawLine(roadLeft + 10f, roadY, carX, roadY, trailPaint)
+
+        val carBody = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F4F5F7") }
+        val carRoof = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor }
+        canvas.drawRoundRect(RectF(carX - 18f, roadY - 12f, carX + 18f, roadY + 12f), 8f, 8f, carBody)
+        canvas.drawRoundRect(RectF(carX - 8f, roadY - 7f, carX + 10f, roadY + 7f), 4f, 4f, carRoof)
 
         val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (isOverLimit) Color.parseColor("#FF6B78") else Color.parseColor("#E5E7EB")
-            textSize = 21f
+            color = Color.parseColor("#D1D5DB")
+            textSize = 26f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        canvas.drawText("$distText · $headingLabel", cx, cy + 114f, metaPaint)
-
-        val timePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#9CA3AF")
-            textSize = 19f
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
-        }
-        canvas.drawText(timeText, cx, cy + 144f, timePaint)
+        canvas.drawText("$distText · $headingLabel · $timeText", cx, h - 22f, metaPaint)
 
         return bmp
     }
@@ -477,7 +511,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
             val x = (decoded.width - size) / 2
             val y = (decoded.height - size) / 2
             val square = Bitmap.createBitmap(decoded, x, y, size, size)
-            val scaled = Bitmap.createScaledBitmap(square, 384, 384, true)
+            val scaled = Bitmap.createScaledBitmap(square, 512, 512, true)
             if (square != decoded && square != scaled) square.recycle()
             if (decoded != scaled) decoded.recycle()
             scaled
@@ -532,11 +566,54 @@ class MokkaMediaBrowserService : MediaBrowserService() {
             .build()
     }
 
+    /**
+     * Android Auto üst sekmeleri simgeyi tek renk maske (tint) ile boyadığı için
+     * şeffaf arka planlı sade vektör ikon çizilir (beyaz kare görünümü oluşmaz).
+     */
+    private fun drawTabIcon(glyph: String): Bitmap? {
+        tabIconCache[glyph]?.let { if (!it.isRecycled) return it }
+        return try {
+            val size = 96
+            val cx = size / 2f
+            val cy = size / 2f
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 7f
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                color = Color.WHITE
+            }
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+
+            when (glyph) {
+                "speed" -> {
+                    val oval = RectF(cx - 32f, cy - 26f, cx + 32f, cy + 38f)
+                    canvas.drawArc(oval, 150f, 240f, false, stroke)
+                    canvas.drawLine(cx, cy + 6f, cx + 18f, cy - 14f, stroke)
+                    canvas.drawCircle(cx, cy + 6f, 5f, fill)
+                }
+                "phone" -> {
+                    canvas.drawRoundRect(RectF(cx - 18f, cy - 30f, cx + 18f, cy + 30f), 8f, 8f, stroke)
+                    canvas.drawCircle(cx, cy + 19f, 3.5f, fill)
+                }
+                else -> {
+                    canvas.drawCircle(cx, cy, 30f, stroke)
+                    canvas.drawCircle(cx, cy - 13f, 4f, fill)
+                    canvas.drawLine(cx, cy - 1f, cx, cy + 16f, stroke)
+                }
+            }
+            tabIconCache[glyph] = bmp
+            bmp
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun drawTileIcon(glyph: String, accentHex: String): Bitmap? {
         val cacheKey = "$glyph|$accentHex"
-        tileIconCache[cacheKey]?.let { cached ->
-            if (!cached.isRecycled) return cached
-        }
+        tileIconCache[cacheKey]?.let { if (!it.isRecycled) return it }
         return try {
             val size = 256
             val cx = size / 2f
@@ -545,22 +622,20 @@ class MokkaMediaBrowserService : MediaBrowserService() {
             val canvas = Canvas(bmp)
             val accent = Color.parseColor(accentHex)
 
-            // Koyu GS kart arka planı
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#121419")
             }
-            canvas.drawRoundRect(RectF(16f, 16f, size - 16f, size - 16f), 44f, 44f, bgPaint)
+            canvas.drawRoundRect(RectF(18f, 18f, size - 18f, size - 18f), 42f, 42f, bgPaint)
 
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 6f
-                color = Color.argb(180, Color.red(accent), Color.green(accent), Color.blue(accent))
+                color = Color.argb(190, Color.red(accent), Color.green(accent), Color.blue(accent))
             }
-            canvas.drawRoundRect(RectF(19f, 19f, size - 19f, size - 19f), 41f, 41f, borderPaint)
+            canvas.drawRoundRect(RectF(21f, 21f, size - 21f, size - 21f), 39f, 39f, borderPaint)
 
-            // Üst GS vurgu çizgisi
             val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
-            canvas.drawRoundRect(RectF(82f, 40f, size - 82f, 50f), 5f, 5f, barPaint)
+            canvas.drawRoundRect(RectF(86f, 44f, size - 86f, 52f), 4f, 4f, barPaint)
 
             val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
@@ -614,7 +689,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
                     canvas.drawLine(cx + 4f, cy + 22f, cx + 24f, cy + 22f, stroke)
                 }
                 "bolt" -> {
-                    val path = android.graphics.Path().apply {
+                    val path = Path().apply {
                         moveTo(cx + 8f, cy - 42f)
                         lineTo(cx - 28f, cy + 14f)
                         lineTo(cx + 2f, cy + 14f)
@@ -626,7 +701,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
                     canvas.drawPath(path, fillAccent)
                 }
                 "alert" -> {
-                    val path = android.graphics.Path().apply {
+                    val path = Path().apply {
                         moveTo(cx, cy - 36f)
                         lineTo(cx + 50f, cy + 48f)
                         lineTo(cx - 50f, cy + 48f)
@@ -640,13 +715,6 @@ class MokkaMediaBrowserService : MediaBrowserService() {
                     canvas.drawCircle(cx, cy + 12f, 48f, stroke)
                     canvas.drawCircle(cx, cy + 12f, 22f, accentStroke)
                     canvas.drawCircle(cx, cy + 12f, 7f, fillWhite)
-                }
-                "grid" -> {
-                    val r = 12f
-                    canvas.drawRoundRect(RectF(cx - 42f, cy - 24f, cx - 10f, cy + 8f), r, r, fillWhite)
-                    canvas.drawRoundRect(RectF(cx + 10f, cy - 24f, cx + 42f, cy + 8f), r, r, fillAccent)
-                    canvas.drawRoundRect(RectF(cx - 42f, cy + 24f, cx - 10f, cy + 56f), r, r, fillWhite)
-                    canvas.drawRoundRect(RectF(cx + 10f, cy + 24f, cx + 42f, cy + 56f), r, r, fillWhite)
                 }
                 else -> {
                     canvas.drawCircle(cx, cy + 12f, 46f, stroke)
@@ -662,18 +730,11 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         }
     }
 
-    private fun browsableItem(
-        id: String,
-        title: String,
-        subtitle: String,
-        glyph: String,
-        accentHex: String
-    ): MediaBrowser.MediaItem {
+    private fun tabItem(id: String, title: String, glyph: String): MediaBrowser.MediaItem {
         val desc = MediaDescription.Builder()
             .setMediaId(id)
             .setTitle(title)
-            .setSubtitle(subtitle)
-            .setIconBitmap(drawTileIcon(glyph, accentHex))
+            .setIconBitmap(drawTabIcon(glyph))
             .build()
         return MediaBrowser.MediaItem(desc, MediaBrowser.MediaItem.FLAG_BROWSABLE)
     }
@@ -702,6 +763,7 @@ class MokkaMediaBrowserService : MediaBrowserService() {
         private const val CONTENT_STYLE_SINGLE_ITEM_HINT = "android.media.browse.CONTENT_STYLE_SINGLE_ITEM_HINT"
         private const val CONTENT_STYLE_GRID_ITEM_HINT_VALUE = 2
         private const val ROOT_ID = "mokka_root"
+        private const val FOLDER_QUICK = "folder_quick"
         private const val FOLDER_ACTIONS = "folder_actions"
         private const val FOLDER_SPECS = "folder_specs"
         private const val ID_LIVE_GPS = "action_live_gps"

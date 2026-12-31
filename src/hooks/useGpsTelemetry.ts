@@ -13,6 +13,7 @@ export interface GpsSnapshot {
   tripSeconds: number;
   lat: number | null;
   lng: number | null;
+  trail: {lat: number; lng: number}[];
   hasFix: boolean;
   locationServiceOff: boolean;
   error: string | null;
@@ -62,6 +63,7 @@ export function useGpsTelemetry() {
     tripSeconds: 0,
     lat: null,
     lng: null,
+    trail: [],
     hasFix: false,
     locationServiceOff: false,
     error: null,
@@ -117,6 +119,7 @@ export function useGpsTelemetry() {
       maxSpeedKmh: prev.speedKmh,
       tripDistanceKm: 0,
       tripSeconds: 0,
+      trail: [],
     }));
   }, []);
 
@@ -137,24 +140,32 @@ export function useGpsTelemetry() {
       lastCoordRef.current = {lat, lng};
     }
 
-    setState((prev) => ({
-      ...prev,
-      mode: 'live',
-      speedKmh,
-      maxSpeedKmh: Math.max(prev.maxSpeedKmh, speedKmh),
-      headingDeg:
-        pos.coords.heading !== null && !Number.isNaN(pos.coords.heading)
-          ? Math.round(pos.coords.heading)
-          : prev.headingDeg,
-      altitudeM: pos.coords.altitude !== null ? Math.round(pos.coords.altitude) : prev.altitudeM,
-      accuracyM: Math.round(pos.coords.accuracy),
-      tripDistanceKm: prev.tripDistanceKm + deltaKm,
-      lat,
-      lng,
-      hasFix: true,
-      locationServiceOff: false,
-      error: null,
-    }));
+    setState((prev) => {
+      const shouldAppend =
+        deltaKm > 0 || prev.trail.length === 0;
+      const nextTrail = shouldAppend
+        ? [...prev.trail, {lat, lng}].slice(-60)
+        : prev.trail;
+      return {
+        ...prev,
+        mode: 'live',
+        speedKmh,
+        maxSpeedKmh: Math.max(prev.maxSpeedKmh, speedKmh),
+        headingDeg:
+          pos.coords.heading !== null && !Number.isNaN(pos.coords.heading)
+            ? Math.round(pos.coords.heading)
+            : prev.headingDeg,
+        altitudeM: pos.coords.altitude !== null ? Math.round(pos.coords.altitude) : prev.altitudeM,
+        accuracyM: Math.round(pos.coords.accuracy),
+        tripDistanceKm: prev.tripDistanceKm + deltaKm,
+        lat,
+        lng,
+        trail: nextTrail,
+        hasFix: true,
+        locationServiceOff: false,
+        error: null,
+      };
+    });
   }, []);
 
   const startLive = useCallback(() => {

@@ -699,9 +699,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun getCurrentVersionName(): String {
         return try {
             val info = packageManager.getPackageInfo(packageName, 0)
-            info.versionName ?: "1.8.3"
+            info.versionName ?: "1.8.4"
         } catch (_: Exception) {
-            "1.8.3"
+            "1.8.4"
         }
     }
 
@@ -715,7 +715,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 info.versionCode.toLong()
             }
         } catch (_: Exception) {
-            15L
+            16L
         }
     }
 

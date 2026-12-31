@@ -132,6 +132,15 @@
   animation: mokkaSlideIn 190ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+@keyframes mokkaRoadScroll {
+  from {
+    stroke-dashoffset: 34;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

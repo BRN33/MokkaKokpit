@@ -745,7 +745,7 @@ export const ConnectionView: React.FC<ConnectionViewProps> = ({
                 Android Auto APK Projesini İndir (.zip)
               </h3>
               <p className="text-xs leading-relaxed text-[#9AA4B2] max-w-2xl">
-                v1.8.3 paketi; Fermata Auto / Screen2Auto için otomatik araç ekranı ölçeği, yatay çok sütunlu yerleşim, Android Auto yüksek çözünürlüklü ızgara ikonları, araç Bluetooth uyumlu Telsiz ve sabit APK imzasını içerir.
+                v1.8.4 paketi; gecikmesiz/kuyruksuz Telsiz ses motoru, Android Auto 3 sekmeli şeffaf ikonlu tek satır kart düzeni, hız kadranının yanında canlı harita/yol araç göstergesi ve sabit APK imzasını içerir.
               </p>
             </div>
             <button

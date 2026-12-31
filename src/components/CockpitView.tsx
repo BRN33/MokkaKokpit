@@ -19,6 +19,7 @@ import {MOKKA_IMAGES} from '../data/defaults';
 import {DeviceTelemetry} from '../hooks/useDeviceTelemetry';
 import {GpsSnapshot, headingToTurkish} from '../hooks/useGpsTelemetry';
 import {FuelLog, MaintenanceItem, ParkedSpot, TabId, VehicleProfile} from '../types';
+import {LiveRoadWidget} from './LiveRoadWidget';
 import {SpeedArcGauge} from './SpeedArcGauge';
 
 interface CockpitViewProps {
@@ -292,8 +293,8 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-12 items-center gap-4 py-2">
-            <div className="sm:col-span-7 flex justify-center">
+          <div className="grid grid-cols-1 sm:grid-cols-12 items-center gap-3.5 py-2">
+            <div className="sm:col-span-6 flex justify-center">
               <SpeedArcGauge
                 speedKmh={gps.speedKmh}
                 speedLimitKmh={profile.speedLimitAlertKmh}
@@ -302,48 +303,44 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
               />
             </div>
 
-            <div className="sm:col-span-5 grid grid-cols-2 sm:grid-cols-1 gap-3.5">
-              <div className="border-b border-white/[0.06] pb-2.5">
-                <span className="text-xs text-[#9CA3AF]">Sefer Mesafesi</span>
-                <p className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-white">
-                  {gps.tripDistanceKm.toFixed(2)} <span className="text-xs font-normal text-[#9CA3AF]">km</span>
-                </p>
-              </div>
-              <div className="border-b border-white/[0.06] pb-2.5">
-                <span className="text-xs text-[#9CA3AF]">Sürüş Süresi</span>
-                <p className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-white">
-                  {formatDuration(gps.tripSeconds)}
-                </p>
-              </div>
-              <div className="grid grid-cols-2 gap-3 pt-0.5 col-span-2 sm:col-span-1">
-                <div>
-                  <span className="text-xs text-[#9CA3AF]">Maksimum</span>
-                  <p className="mt-0.5 font-mono text-lg font-medium tabular-nums text-[#E5E7EB]">
-                    {gps.maxSpeedKmh} <span className="text-[11px] text-[#9CA3AF]">km/sa</span>
-                  </p>
-                </div>
-                <div>
-                  <span className="text-xs text-[#9CA3AF]">Pusula</span>
-                  <p className="mt-0.5 font-mono text-lg font-medium tabular-nums text-[#E5E7EB]">
-                    {headingToTurkish(gps.headingDeg)}
-                    {gps.headingDeg !== null ? ` ${gps.headingDeg}°` : ''}
-                  </p>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3 col-span-2 sm:col-span-1 border-t border-white/[0.06] pt-2.5">
-                <div>
-                  <span className="text-xs text-[#9CA3AF]">Rakım</span>
-                  <p className="mt-0.5 font-mono text-sm font-medium tabular-nums text-[#D1D5DB]">
-                    {gps.altitudeM !== null ? `${gps.altitudeM} m` : '—'}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-xs text-[#9CA3AF]">GPS Hassasiyet</span>
-                  <p className="mt-0.5 font-mono text-sm font-medium tabular-nums text-[#D1D5DB]">
-                    {gps.accuracyM !== null ? `±${gps.accuracyM} m` : '—'}
-                  </p>
-                </div>
-              </div>
+            <div className="sm:col-span-6">
+              <LiveRoadWidget
+                mode={gps.mode}
+                lat={gps.lat}
+                lng={gps.lng}
+                headingDeg={gps.headingDeg}
+                speedKmh={gps.speedKmh}
+                trail={gps.trail}
+                hasFix={gps.hasFix}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 border-t border-white/[0.06] py-2.5">
+            <div>
+              <span className="text-[11px] text-[#9CA3AF]">Sefer Mesafesi</span>
+              <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-white">
+                {gps.tripDistanceKm.toFixed(2)} <span className="text-[10px] font-normal text-[#9CA3AF]">km</span>
+              </p>
+            </div>
+            <div>
+              <span className="text-[11px] text-[#9CA3AF]">Sürüş Süresi</span>
+              <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-white">
+                {formatDuration(gps.tripSeconds)}
+              </p>
+            </div>
+            <div>
+              <span className="text-[11px] text-[#9CA3AF]">Maks / Pusula</span>
+              <p className="mt-0.5 font-mono text-sm font-medium tabular-nums text-[#E5E7EB]">
+                {gps.maxSpeedKmh} · {headingToTurkish(gps.headingDeg)}
+              </p>
+            </div>
+            <div>
+              <span className="text-[11px] text-[#9CA3AF]">Rakım / Hassasiyet</span>
+              <p className="mt-0.5 font-mono text-sm font-medium tabular-nums text-[#D1D5DB]">
+                {gps.altitudeM !== null ? `${gps.altitudeM} m` : '—'}
+                {gps.accuracyM !== null ? ` · ±${gps.accuracyM}m` : ''}
+              </p>
             </div>
           </div>
 
