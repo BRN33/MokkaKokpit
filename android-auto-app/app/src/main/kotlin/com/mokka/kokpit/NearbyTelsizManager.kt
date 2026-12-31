@@ -258,7 +258,7 @@ class NearbyTelsizManager(
         override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
             if (!isRunning.get()) return
             if (info.serviceId != activeServiceId) return
-            if (connectedPeers.containsKey(endpointId) || connectingIds.containsKey(endpointId)) return
+            if (connectedPeers.containsKey(endpointId) || connectingIds.contains(endpointId)) return
             if (connectedPeers.size >= MAX_PEERS) return
 
             connectingIds.add(endpointId)
